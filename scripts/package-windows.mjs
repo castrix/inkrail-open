@@ -1,8 +1,8 @@
 // Assemble one portable archive from the committed source, the compiled tray and the Nuxt runtime.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
 import { ZipWriter, ZipReader, Uint8ArrayReader, Uint8ArrayWriter } from '@zip.js/zip.js'
 
 if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Build the Windows x64 bundle on Windows x64.')
@@ -54,12 +54,24 @@ try {
   }
 } finally { await archive.close() }
 
-async function runtime(dir) {
+// Nitro links multiple versions of the same dependency to its own .nitro store.
+// Windows Explorer cannot reliably recreate directory junctions when unzipping.
+const store = resolve('.output/server/node_modules/.nitro') + sep
+async function runtime(dir, ancestors = new Set()) {
+  const real = await realpath(dir)
+  if (ancestors.has(real)) throw new Error('Circular runtime link ' + dir)
+  const next = new Set(ancestors).add(real)
   for (const item of await readdir(dir,{withFileTypes:true})) {
     const path = dir + '/' + item.name
-    if (item.isDirectory()) await runtime(path)
+    if (item.isSymbolicLink()) {
+      if (!path.startsWith('.output/server/node_modules/') ||
+          !(await realpath(path)).startsWith(store) || !(await stat(path)).isDirectory()) {
+        throw new Error('Unexpected runtime link ' + path)
+      }
+      await runtime(path, next)
+    } else if (item.isDirectory()) await runtime(path, next)
     else if (item.isFile() && !path.endsWith('.map')) await add(path, await readFile(path))
-    else if (!item.isFile()) throw new Error('Unexpected runtime link ' + path)
+    else if (!item.isFile()) throw new Error('Unexpected runtime entry ' + path)
   }
 }
 await runtime('.output/server')
