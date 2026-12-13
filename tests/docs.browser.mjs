@@ -51,6 +51,9 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' searches guides,
     await p.locator('#apps').waitFor()
     await p.waitForFunction(()=>{ const y = document.getElementById('apps')?.getBoundingClientRect().top; return y>=0 && y<innerHeight })
     assert.match(await p.locator('.guide-bar [target="_blank"]').getAttribute('href'), /github\.com\/castrix\/inkrail-open\/blob\/main\/docs\/hosting\.md$/)
+    // The next goto replaces the document. Let the header's initial worker-count
+    // request settle first so WebKit doesn't report its cancellation as a page error.
+    await p.waitForLoadState('networkidle')
     await p.setViewportSize({width:320,height:874})
     await p.goto(origin+'/docs/browse#optional-repository-example')
     await p.waitForFunction(()=>document.getElementById('__nuxt')?.__vue_app__?.config.globalProperties.$nuxt?.isHydrating === false)
