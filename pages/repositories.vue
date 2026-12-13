@@ -131,7 +131,7 @@ async function copyUrl(url: string) {
             <ActionIcon v-if="busy !== 'inspect'" name="plus" />{{ busy === 'inspect' ? 'Checking…' : 'Add' }}
           </button>
         </div>
-        <p id="repo-help">Paste a Tachiyomi or Inkrail index link.</p>
+        <p id="repo-help">Tachiyomi or Inkrail index. <NuxtLink to="/docs/browse#optional-repository-example">See example</NuxtLink></p>
         <div v-if="suggestions.length" class="repo-presets">
           <button v-for="preset in suggestions" :key="preset.kind" type="button" :disabled="!!busy" @click="inspect(preset.index)">
             <ActionIcon name="plus" /> {{ preset.name }}
@@ -224,6 +224,7 @@ async function copyUrl(url: string) {
 .repo-entry .btn svg { stroke-width:2.5; }
 #repo-help, .repo-sheet p, .repo-locked p, .repo-empty { color:var(--muted); font-size:.83rem; line-height:1.45; }
 #repo-help { margin:7px 0 0 2px; }
+#repo-help a { color:var(--accent); text-underline-offset:3px; text-decoration:underline; }
 .repo-presets { display:flex; flex-wrap:wrap; gap:0 16px; }
 .repo-locked .btn { margin-top:10px; }
 .repo-heading, .repo-heading-loading { justify-content:space-between; margin-top:18px; min-height:46px; }

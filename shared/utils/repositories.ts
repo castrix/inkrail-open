@@ -6,7 +6,6 @@ export const publicInkrail = {
   fingerprint: 'cfc683ef1fc8e8504bbdb899ba839116eb6deb120b7aa07e18ca91bf1f624436'
 }
 export const repoPresets = [
-  { kind: 'tachiyomi', name: tachiyomiPublisher.name, index: tachiyomiPublisher.index },
   { kind: 'inkrail', name: publicInkrail.name, index: publicInkrail.index }
 ] as const
 export type RepoKind = 'tachiyomi' | 'inkrail'

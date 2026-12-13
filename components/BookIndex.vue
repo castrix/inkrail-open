@@ -58,15 +58,17 @@ const isTorrentSource = computed(() => book.value?.isTorrent || source.value ===
 const libraryLoading = computed(() => !saved && !currentLibrary.value && !libraryPreference.value && !preferenceError.value)
 const isManga = computed(() => book.value?.mediaType === 'MANGA')
 const syncAvailable = computed(() => !!(isManga.value && book.value?.localNovel && book.value?.mangaChapters?.length))
+const syncSlug = computed(() => props.slug || book.value?.localNovel?.slug)
 const syncing = ref(false)
 async function syncNow(event: MouseEvent) {
-  if (!props.slug || !syncAvailable.value || busy.value) return
+  const slug = syncSlug.value
+  if (!slug || !syncAvailable.value || busy.value) return
   const launch = prepareFlight('workspace', event)
   syncing.value = true
   busy.value = true
   message.value = ''
   try {
-    const result = await $fetch<{ added: number, total: number, queued: number }>(`/api/manga/${encodeURIComponent(props.slug)}/sync`, { method: 'POST' })
+    const result = await $fetch<{ added: number, total: number, queued: number }>(`/api/manga/${encodeURIComponent(slug)}/sync`, { method: 'POST' })
     if (result.queued > 0) launch()
     message.value = !result.added ? 'Chapter list is up to date.'
       : result.added + (result.added === 1 ? ' new chapter.' : ' new chapters.') + (result.queued ? ' Download queued.' : ' No new download needed.')
@@ -202,14 +204,14 @@ onScopeDispose(removeAfterHook)
         </template>
         <template v-else>
           <button v-if="!currentLibrary && preferenceError" class="btn btn-quiet" @click="refreshPreference()"><ActionIcon name="retry" /> Retry library check</button>
-          <button v-if="saved && syncAvailable" type="button" class="btn btn-quiet" :aria-busy="syncing" :disabled="busy"
+          <button v-if="syncSlug && syncAvailable" type="button" class="btn btn-quiet" :aria-busy="syncing" :disabled="busy"
             aria-label="Sync now" title="Sync and download new chapters" @click="syncNow">
             <ActionIcon name="retry" :class="{ 'animate-spin motion-reduce:animate-none': syncing }" /> {{ syncing ? 'Syncing…' : 'Sync now' }}
           </button>
           <DailySyncAction v-if="book.syncSchedule || syncAvailable" :key="book.localNovel.id" :novel-id="book.localNovel.id"
             media="MANGA" :schedule="book.syncSchedule" :disabled="busy" @notice="message = $event" @scheduled="refresh()" />
           <NuxtLink v-if="saved" :to="sourcePath" class="btn btn-quiet" aria-label="View source entry" @click.capture="linkFlight('browse', $event)"><ActionIcon name="browse" /> {{ syncAvailable ? 'Source' : 'View source entry' }}</NuxtLink>
-          <NuxtLink v-else-if="book.localNovel && isManga" class="btn btn-quiet" :to="'/manga/' + book.localNovel.slug" @click.capture="linkFlight('library', $event)"><ActionIcon name="library" /> Open library copy</NuxtLink>
+          <NuxtLink v-else-if="book.localNovel && isManga" class="btn btn-quiet" aria-label="Open library copy" :to="'/manga/' + book.localNovel.slug" @click.capture="linkFlight('library', $event)"><ActionIcon name="library" /> {{ syncAvailable ? 'Library' : 'Open library copy' }}</NuxtLink>
         </template>
       </template>
       <template v-if="links.chips.length" #tags><TitleSearchLinks :links="links.chips" chips /></template>

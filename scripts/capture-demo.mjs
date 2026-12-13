@@ -35,9 +35,9 @@ const publisher = 'cfc683ef1fc8e8504bbdb899ba839116eb6deb120b7aa07e18ca91bf1f624
 const repo = { id:publisher,name:'Inkrail sources',kind:'inkrail',url:'https://raw.githubusercontent.com/castrix/inkrail-sources/main/repository/index.json',badge:'Inkrail',count:6,fingerprint:publisher,updated:Date.parse('2027-01-16T14:00:00Z') }
 const catalog = [
   ['mangadex','MangaDex','MD','MANGA','all','1.2.0'],
-  ['novelping','NovelPing','NP','NOVEL','en','1.1.1'],
-  ['twkan','TWKAN','T','NOVEL','zh-Hant','1.1.0'],
-  ['wtr-lab','WTR-LAB','WT','NOVEL','en','1.0.0'],
+  ['novelping','NovelPing','NP','NOVEL','en','1.1.2'],
+  ['twkan','TWKAN','T','NOVEL','zh-Hant','1.1.1'],
+  ['wtr-lab','WTR-LAB','WT','NOVEL','en','1.0.1'],
   ['example-manga','Example Manga (synthetic)','E','MANGA','en','1.0.0'],
   ['example-novel','Example Novel (synthetic)','E','NOVEL','en','1.0.0']
 ].map(([id,name,icon,mediaType,language,version])=>({

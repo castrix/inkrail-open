@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { cachedSourceSearch } from '../server/services/search-cache'
+import { cachedSourceSearch, rememberSourceSearch } from '../server/services/search-cache'
 
 describe('source search cache', () => {
   it('coalesces concurrent cache misses', async () => {
@@ -10,6 +10,16 @@ describe('source search cache', () => {
     expect(loader).toHaveBeenCalledTimes(1)
     complete({ results: [1] })
     expect((await first).results).toEqual([1]); expect((await second).results).toEqual([1])
+  })
+  it('keeps a new sync result if an older lookup finishes later', async () => {
+    let complete!: (value: { chapters: number }) => void
+    const old = cachedSourceSearch('test:sync', () => new Promise<{ chapters: number }>(resolve => { complete = resolve }))
+    rememberSourceSearch('test:sync', { chapters: 8 })
+    complete({ chapters: 7 })
+    await old
+    const loader = vi.fn(async () => ({ chapters: 9 }))
+    expect((await cachedSourceSearch('test:sync', loader)).chapters).toBe(8)
+    expect(loader).not.toHaveBeenCalled()
   })
   it('joins stale background refresh instead of fetching twice', async () => {
     vi.useFakeTimers()

@@ -238,6 +238,8 @@ for (const engine of [webkit, chromium]) {
       const state = await setup(page)
       state.chapters = [{sourceChapterId:'ch',sourcePageIds:['p'],titleOriginal:'Last departure'}]
       const sync = page.getByRole('button',{name:'Sync now'})
+      await go(page,'/sources/pictures/books/m')
+      assert.equal(await sync.count(),0)
       await go(page,'/manga/platform')
       for (const width of [320,375,402]) {
         await page.setViewportSize({width,height:874})
@@ -260,6 +262,17 @@ for (const engine of [webkit, chromium]) {
       await page.getByText('Sync unavailable').waitFor()
       assert.deepEqual(state.schedules,{})
       assert.equal(await page.evaluate(()=>window.shots.length),1)
+      state.saved=true
+      state.rejectSync=false
+      await go(page,'/sources/pictures/books/m')
+      await page.setViewportSize({width:320,height:874})
+      const tops = await page.locator('.overview .options .btn').evaluateAll(nodes => nodes.map(el=>el.getBoundingClientRect().top))
+      assert.equal(tops.length,3)
+      assert.ok(Math.max(...tops)-Math.min(...tops)<2)
+      await sync.tap()
+      await page.getByText('Chapter list is up to date.').waitFor()
+      assert.equal(state.requests.filter(u=>u.pathname==='/api/manga/platform/sync').length,4)
+      assert.deepEqual(state.schedules,{})
       assert.deepEqual(state.errors,[])
     } finally { await browser.close() }
   })

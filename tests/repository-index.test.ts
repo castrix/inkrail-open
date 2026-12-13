@@ -6,7 +6,7 @@ import { BinaryWriter } from '@bufbuild/protobuf/wire'
 import { gzipSync } from 'node:zlib'
 import { readIndex } from '../server/services/tachiyomi/index-format'
 import { inspectIndex, keiyoushi, parseCatalog, boundedFetch } from '../server/services/tachiyomi/repository-index'
-import { publicInkrail, repositoryUrl } from '../shared/utils/repositories'
+import { publicInkrail, repoPresets, repositoryUrl } from '../shared/utils/repositories'
 import { bridgeId, bridgeRepository } from '../shared/utils/tachiyomi'
 import { itemKey } from '../shared/utils/browse'
 
@@ -29,6 +29,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 describe('repository imports', () => {
   it('recognizes direct indexes, GitHub links and mobile deep links, including alternate links to built-ins', () => {
     expect(repositoryUrl(' https://github.com/keiyoushi/extensions ')).toBe(keiyoushi.url)
+    expect(repositoryUrl('https://github.com/keiyoushi/extensions/raw/repo/index.pb')).toBe(keiyoushi.url)
     expect(repositoryUrl('https://raw.githubusercontent.com/keiyoushi/extensions/refs/heads/repo/index.min.json')).toBe(keiyoushi.url)
     expect(repositoryUrl('github.com/castrix/inkrail-sources')).toBe(publicInkrail.index)
     expect(repositoryUrl('https://github.com/org/project/blob/repo/index.min.json?raw=true')).toBe('https://raw.githubusercontent.com/org/project/repo/index.min.json')
@@ -89,8 +90,11 @@ describe('repository imports', () => {
     try {
       vi.resetModules()
       const registry = await import('../server/services/tachiyomi/catalog')
-      expect((await registry.tachiRepositories()).map(r => r.id)).toEqual(['kei'])
-      await registry.removeTachiRepository('kei')
+      expect(await registry.tachiRepositories()).toEqual([])
+      expect((await registry.getCatalog()).items).toEqual([])
+      expect((await registry.getCatalog(true)).items).toEqual([])
+      expect(fetch).not.toHaveBeenCalled()
+      expect(repoPresets.map(item=>item.index)).toEqual([publicInkrail.index])
       const custom = await registry.addTachiRepository(repoUrl,key)
       expect((await registry.getCatalog()).items).toHaveLength(1)
       await expect(registry.addTachiRepository(repoUrl,key)).rejects.toThrow('already')

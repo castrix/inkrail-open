@@ -2,7 +2,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { writeAtomic } from '../storage'
 import { runtimeRoot } from './runtime'
-import { inspectIndex, keiyoushi, parseCatalog, type Release, type TachiRepo } from './repository-index'
+import { inspectIndex, parseCatalog, type Release, type TachiRepo } from './repository-index'
 import type { TachiOrigin } from '../../../shared/utils/tachiyomi'
 import { repositoryUrl } from '../../../shared/utils/repositories'
 
@@ -35,9 +35,9 @@ export async function tachiRepositories(): Promise<TachiRepo[]> {
     if (!Array.isArray(data)) throw new Error('Invalid repository registry.')
     return repositories ||= data
   } catch (error: any) {
-    // The original registry shipped with one fixed repository. An explicitly
-    // empty array must stay empty across restarts after the last deletion.
-    if (error.code === 'ENOENT') return repositories ||= [keiyoushi]
+    // A missing registry and an explicitly empty registry both mean no subscriptions.
+    // An installed package can still carry its publisher identity while disconnected.
+    if (error.code === 'ENOENT') return repositories ||= []
     throw error
   }
 }

@@ -42,6 +42,15 @@ md.renderer.rules.link_open = (tokens, i, options, env, renderer) => {
   return renderer.renderToken(tokens, i, options)
 }
 
+const defaultFence = md.renderer.rules.fence!
+md.renderer.rules.fence = (tokens, i, options, env, renderer) => {
+  const token = tokens[i]
+  const value = token.content.trim()
+  const label = /^https:\/\/\S+$/.test(value) ? 'Copy URL' : /^[\da-f]{64}$/i.test(value) ? 'Copy hash' : ''
+  if (token.info.trim() !== 'text' || !label) return defaultFence(tokens,i,options,env,renderer)
+  return `<div class="guide-value"><code>${escape(value)}</code><button type="button" class="guide-copy" aria-live="polite">${label}</button></div>\n`
+}
+
 md.renderer.rules.image = (tokens, i) => {
   const token = tokens[i]
   const src = String(token.attrGet('src') || '')

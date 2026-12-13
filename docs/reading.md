@@ -12,7 +12,7 @@ In a page-based manga or ZIP archive, Inkrail shows the first **21 thumbnails**.
 
 ## Check a manga for updates
 
-Choose **Sync now** on a saved manga that has a chapter list. Inkrail checks the source immediately, compares chapter IDs with the saved directory and queues downloads for new chapters. If a check fails, the previous directory remains available for another attempt.
+For a saved manga with a chapter list, choose **Sync now** from Library or its source page in Browse. Inkrail checks the source immediately, compares chapter IDs with the saved directory and queues downloads for new chapters. If a check fails, the previous directory remains available for another attempt.
 
 **Daily sync** controls the recurring schedule separately. A one-time check leaves that schedule alone. Single galleries and local archives without a chapter list have no chapter sync action.
 

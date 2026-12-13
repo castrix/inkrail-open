@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { invokeSource, sourceManifest } from './extensions'
 import { recentRequests } from './recent-requests'
 import { rememberSourceCovers } from './source-cover-cache'
-import { cachedSourceSearch } from './search-cache'
+import { cachedSourceSearch, rememberSourceSearch } from './search-cache'
 import type { MangaMetadata, NovelMetadata, ParsedIndex } from '~/shared/scraper/types'
 const ref = z.string().min(1).max(500)
 const url = z.string().url().refine(value => ['http:', 'https:'].includes(new URL(value).protocol))
@@ -24,14 +24,23 @@ export function parseSourcePages(input: unknown) {
 
 export async function fetchSourceMetadata(source: string, id: string, options: { forceRefresh?: boolean; revalidate?: boolean } = {}): Promise<MangaMetadata> {
   const manifest = await sourceManifest(source)
-  const forceRefresh = (options as { forceRefresh?: boolean }).forceRefresh === true
+  const revision = sourceRevision(source)
+  const metadataKey = `metadata:${source}:${revision}:${id}`
+  const forceRefresh = options.forceRefresh === true
   const load = () => invokeSource(source, 'metadata', { id, ...options })
-  const raw = forceRefresh || isBridgeSource(source) ? await load() : await cachedSourceSearch(`metadata:${source}:${sourceRevision(source)}:${id}`, load, options.revalidate)
+  const raw = forceRefresh || isBridgeSource(source) ? await load() : await cachedSourceSearch(metadataKey, load, options.revalidate)
   const metadata = metadataSchema.parse(raw)
   if (metadata.sourceNovelId !== id) throw new Error('Source returned a different item ID')
   const pages = manifest.mediaType === 'MANGA' ? parseSourcePages(raw.pages || await invokeSource(source, 'pages', { id })) : []
   const deferredChapters = isBridgeSource(source) && raw.deferredChapters === true
-  return { ...metadata, sourceSite: source, pages, ...(deferredChapters ? { deferredChapters } : {}), mangaChapters: deferredChapters ? parseDeferredChapters(raw.mangaChapters) : manifest.mediaType === 'MANGA' ? parseMangaChapters(raw.mangaChapters, pages) : undefined, tags: z.array(z.string()).parse(raw.tags || []), language: raw.language || manifest.sourceLanguage, publisher: raw.publisher || null, favoriteCount: raw.favoriteCount || null }
+  const result: MangaMetadata = { ...metadata, sourceSite: source, pages, ...(deferredChapters ? { deferredChapters } : {}), mangaChapters: deferredChapters ? parseDeferredChapters(raw.mangaChapters) : manifest.mediaType === 'MANGA' ? parseMangaChapters(raw.mangaChapters, pages) : undefined, tags: z.array(z.string()).parse(raw.tags || []), language: raw.language || manifest.sourceLanguage, publisher: raw.publisher || null, favoriteCount: raw.favoriteCount || null }
+  if (forceRefresh && result.mangaChapters?.length && revision === sourceRevision(source)) {
+    // Publish a validated directory to both caches. The page refresh can
+    // read the new chapters without issuing a second source request.
+    recentManga.prime(mangaKey(source, id, manifest.version), result)
+    if (!isBridgeSource(source)) rememberSourceSearch(metadataKey, raw)
+  }
+  return result
 }
 export async function fetchSourceDirectory(source: string, id: string): Promise<{ parsed: ParsedIndex, transport: string }> {
   const parsed = z.object({ chapters: z.array(z.object({ sourceChapterId: ref, sourceUrl: url, position: z.number().int().positive(), titleOriginal: z.string(), kind: z.enum(['MAIN','EXTRA','ANNOUNCEMENT','UNKNOWN']) })), complete: z.boolean(), expectedCount: z.number().nullable() }).parse(await invokeSource(source, 'chapters', { id }))
@@ -42,8 +51,9 @@ export async function fetchSourceDirectory(source: string, id: string): Promise<
 // Only the source directory is cached. Read the library and download state on every visit.
 const recentChapters = recentRequests<ParsedIndex['chapters']>(32, 60_000)
 const recentManga = recentRequests<MangaMetadata>(100, 60_000)
+const mangaKey = (source: string, id: string, version: string) => JSON.stringify([source, sourceRevision(source), version, id])
 export function indexedManga(source: string, id: string, version: string) {
-  return recentManga(JSON.stringify([source, sourceRevision(source), version, id]), () => fetchSourceMetadata(source, id))
+  return recentManga(mangaKey(source, id, version), () => fetchSourceMetadata(source, id))
 }
 
 export async function sourceDetails(source: string, id: string, preferLibrary = false) {

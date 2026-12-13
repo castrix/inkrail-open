@@ -42,6 +42,20 @@ Use **Browse → Migrate** to review and copy a bookmark to a different source o
 
 Inkrail runs compatible extensions through its own Java adapter. The host needs a JDK with `java` and `javac` 17 or later. Run `npm run setup:tachiyomi` in the app directory. Review the publisher and package before installation.
 
-[Keiyoushi](https://github.com/keiyoushi/extensions) is connected by default. In the same **+** screen you can add a JSON or protobuf index, a GitHub repository link or a Tachiyomi add-repo link. Select the language variants you want to install. Each selected source appears separately in Browse.
+### Optional repository example
+
+A new Inkrail Open installation starts with no Tachiyomi repositories. To try [Keiyoushi](https://github.com/keiyoushi/extensions), follow these steps.
+
+1. Open **Browse → Extensions → +**.
+2. Paste the following address into **Repository URL**, then select **Add**.
+
+   ```text
+   https://github.com/keiyoushi/extensions/raw/repo/index.pb
+   ```
+
+3. Check the repository name and publisher fingerprint. Select **Trust and add** only if you trust the publisher.
+4. Return to **Extensions** and choose which packages and language variants to install. Adding a repository only lists available packages.
+
+The same field also accepts a JSON or protobuf index, a GitHub repository link or a Tachiyomi add-repo link. Each selected source appears separately in Browse.
 
 The adapter checks the signing certificate, package name and version. You can manage the package’s language variants and supported preferences in extension settings. Keep the whole data directory, including `tachiyomi/`, in your backups. Some extensions need Android-specific features or site access that the adapter cannot provide. Check the package status and source settings if a title fails to open. Native Inkrail sources work independently of the Java adapter.

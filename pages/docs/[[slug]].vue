@@ -29,8 +29,31 @@ const groups = computed(() => [...new Set(filtered.value.map(item => item.sectio
 const next = computed(() => pages[pages.findIndex(item => item.slug === topic.value?.slug) + 1])
 useHead(() => ({ title: (home.value ? 'Help & docs' : topic.value?.title) + ' — Inkrail' }))
 
+async function copyValue(button: HTMLButtonElement) {
+  const code = button.parentElement?.querySelector('code')
+  if (!code?.textContent || button.disabled) return
+  const label = button.textContent
+  button.disabled = true
+  try {
+    await navigator.clipboard.writeText(code.textContent)
+    button.textContent = 'Copied'
+  } catch {
+    // Clipboard access can be unavailable on a phone over local HTTP.
+    const range = document.createRange()
+    range.selectNodeContents(code)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    button.textContent = 'Selected'
+  } finally {
+    window.setTimeout(() => { button.textContent = label; button.disabled = false }, 1800)
+  }
+}
+
 function follow(event: MouseEvent) {
   const target = event.target as HTMLElement
+  const copy = target.closest<HTMLButtonElement>('.guide-copy')
+  if (copy) { void copyValue(copy); return }
   const img = target.closest('.guide-shot')?.querySelector('img')
   if (img) { preview.value = { url: img.src, alt: img.alt }; return }
   const anchor = target.closest('a')
@@ -168,6 +191,10 @@ onMounted(revealHeading)
 .guide-article code { font-size:.88em; padding:.12em .28em; border-radius:5px; background:var(--panel); color:#ffd5b8; }
 .guide-article pre { font-size:.92em; border:1px solid var(--line); border-radius:12px; padding:14px; overflow:auto; background:var(--panel); }
 .guide-article pre code { padding:0; }
+.guide-value { margin-top:.65rem; display:flex; align-items:center; gap:8px; padding:8px 6px 8px 12px; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+.guide-article .guide-value code { flex:1; min-width:0; font-size:.8rem; padding:0; line-height:1.55; user-select:all; -webkit-user-select:all; }
+.guide-copy { flex:none; width:5.2rem; min-height:44px; font-size:.8rem; font-weight:600; color:var(--accent); border-radius:9px; background:var(--accent-soft); }
+.guide-copy:disabled { color:var(--mint); opacity:1; }
 .guide-article p:has(> .guide-shot) { display:flex; gap:10px; justify-content:center; align-items:start; margin-block:18px; }
 .guide-shot { position:relative; cursor:zoom-in; flex:0 1 226px; min-width:0; border-radius:13px; overflow:hidden; border:1px solid var(--line); background:var(--panel); text-align:center; }
 .guide-shot img { width:100%; height:auto; aspect-ratio:402/874; }

@@ -65,7 +65,7 @@ test('Inkrail independently loads signed packages, persists settings and reads f
       frames.set('/'+label+'.json',JSON.stringify(listing))
       return catalog.addTachiRepository(index,fingerprint)
     }
-    await catalog.removeTachiRepository('kei')
+    assert.deepEqual(await catalog.tachiRepositories(),[])
     const a = await connect('ONE'), b = await connect('TWO')
     const manage = (repo,action) => registry.manageTachi({ action, repoId:repo.id, packageName:name, version:'1.6.4', selected:[sid] })
     frames.set('/reader.jar',unsigned)
