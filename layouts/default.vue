@@ -27,6 +27,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', resizeShell)
 })
 watch(() => route.path, () => {
+  // On mobile the guide has already positioned this scroll container at the requested section.
+  if (route.hash && route.path.startsWith('/docs/')) return
   shell.value?.querySelector('main')?.scrollTo(0, 0)
 })
 const activeWorkers = useState<number | null>('active-workers', () => null)

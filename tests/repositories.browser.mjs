@@ -83,6 +83,19 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' manages reposito
       await fit()
       if (width === 320 || width === 1280) await capture('repositories-' + width)
     }
+    await link('See example').tap()
+    await page.waitForURL('**/docs/browse#optional-repository-example')
+    await page.waitForFunction(() => {
+      const title = document.getElementById('optional-repository-example')?.getBoundingClientRect()
+      const copy = document.querySelector('#optional-repository-example + p + ol .guide-copy')?.getBoundingClientRect()
+      return title && copy && title.top >= 46 && copy.bottom < innerHeight - 60
+    })
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert.ok(await page.locator('#optional-repository-example + p + ol .guide-copy').evaluate(button => {
+      const rect = button.getBoundingClientRect()
+      return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button
+    }))
+    await go('/repositories')
     await button('Keiyoushi details').click()
     assert.equal(await page.locator('dialog').getByText(keiyoushi.fingerprint).count(), 1)
     await button('Close dialog').click()

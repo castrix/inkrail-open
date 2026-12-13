@@ -183,7 +183,7 @@ onScopeDispose(removeAfterHook)
     </AppDialog>
     <DownloadRemovalDialog v-if="removal && book?.localNovel" :novel-id="book.localNovel.id" :media="book.mediaType" :site="source" :title="display.titleOriginal"
       :scope="removal" @close="removal = null" @removed="removed" />
-    <TitleOverview v-if="book" :class="{ 'translation-pending': translating, 'sync-overview': saved && syncAvailable && !archive }" :title="display.titleOriginal" :cover="cover" :description="display.description">
+    <TitleOverview v-if="book" :class="{ 'translation-pending': translating, 'sync-overview': syncSlug && syncAvailable && !archive }" :title="display.titleOriginal" :cover="cover" :description="display.description">
       <template #metadata>
         <NovelLanguageSwitch v-if="supported" :language="language" @select="selectLanguage" />
         <p v-if="links.creators.length"><TitleSearchLinks :links="links.creators" /></p>
