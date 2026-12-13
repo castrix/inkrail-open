@@ -8,7 +8,7 @@
     "dev": "nuxt dev --host 127.0.0.1",
     "preview": "nuxt preview --host 127.0.0.1",
     "start": "node --env-file=.env scripts/start.mjs",
-    "postinstall": "prisma generate && nuxt prepare",
+    "postinstall": "node scripts/prepare-7zip.mjs && prisma generate && nuxt prepare",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
