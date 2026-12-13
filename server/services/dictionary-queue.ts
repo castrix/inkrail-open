@@ -1,5 +1,5 @@
 import prisma from '../lib/prisma'
-import type { Prisma } from '@prisma/client'
+import { Prisma, type ScrapeJob } from '@prisma/client'
 
 const DICTIONARY_DEPENDENTS = ['TRANSLATE_CHAPTER', 'REPAIR_TRANSLATION']
 
@@ -55,7 +55,30 @@ export async function nextDictionaryReadyJob(scope: Prisma.ScrapeJobWhereInput) 
       orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }]
     })
     if (!candidate) return null
+    // Downloads may finish out of order. The dictionary processor requires chapter order.
+    if (candidate.type === 'EXTRACT_ENTITIES' && candidate.novelId && candidate.payload) {
+      const [first] = await prisma.$queryRaw<ScrapeJob[]>`
+        SELECT j.* FROM ScrapeJob j JOIN Chapter c ON c.id = j.payload
+        WHERE j.novelId = ${candidate.novelId} AND j.type = 'EXTRACT_ENTITIES' AND j.status = 'PENDING'
+        ORDER BY c.position, j.createdAt, j.id LIMIT 1`
+      return first || candidate
+    }
     if (!candidate.novelId || !DICTIONARY_DEPENDENTS.includes(candidate.type) || await ensureNovelDictionaryReady(candidate.novelId, candidate.payload ? [candidate.payload] : [])) return candidate
+    // A pending dictionary for one chapter must not hide ready siblings from the second worker.
+    const ready = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT j.id FROM ScrapeJob j JOIN Chapter c ON c.id = j.payload
+      JOIN EncyclopediaScan s ON s.chapterId = c.id AND s.status = 'COMPLETED' AND s.sourceHash = c.sourceHash
+      WHERE j.novelId = ${candidate.novelId} AND j.type IN (${Prisma.join(DICTIONARY_DEPENDENTS)}) AND j.status = 'PENDING'
+      AND NOT EXISTS (SELECT 1 FROM ScrapeJob scan WHERE scan.payload = j.payload AND scan.type = 'EXTRACT_ENTITIES'
+                      AND scan.status IN ('PENDING', 'RUNNING', 'CANCEL_REQUESTED'))
+      ORDER BY j.priority DESC, c.position, j.createdAt`
+    if (ready.length) {
+      const sibling = await prisma.scrapeJob.findFirst({
+        where: { AND: [scope, { id: { in: ready.map(job => job.id) }, status: 'PENDING' }] },
+        orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }]
+      })
+      if (sibling) return sibling
+    }
     blockedNovels.push(candidate.novelId)
     // Re-query after enqueueing prerequisites; other novels can still make progress.
   }

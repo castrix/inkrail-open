@@ -1,3 +1,4 @@
+import { visibleJobProgress } from '~/server/services/job-queue'
 import prisma from '~/server/lib/prisma'
 
 export default defineEventHandler(async () => {
@@ -6,14 +7,14 @@ export default defineEventHandler(async () => {
       { status: { in: ['WAITING_FOR_ACCESS', 'PENDING', 'PAUSED'] } },
       { status: { in: ['RUNNING', 'CANCEL_REQUESTED'] }, updatedAt: { gte: heartbeatCutoff } }
     ] }
-  const include = { novel: { select: { titleOriginal: true, slug: true, mediaType: true } } } as const
+  const include = { novel: { select: { titleOriginal: true, slug: true, mediaType: true, sourceSite: true } } } as const
   const [active, queued, paused, groups] = await Promise.all([
     prisma.scrapeJob.findMany({ where: { AND: [where, { status: { notIn: ['PENDING', 'PAUSED'] } }] }, include, take: 30, orderBy: { startedAt: 'asc' } }),
     prisma.scrapeJob.findMany({ where: { status: 'PENDING' }, include, take: 10, orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }] }),
     prisma.scrapeJob.findMany({ where: { status: 'PAUSED' }, include, take: 10, orderBy: { createdAt: 'asc' } }),
     prisma.scrapeJob.groupBy({ by: ['status', 'type'], where, _count: { _all: true } })
   ])
-  const jobs = [...active, ...paused, ...queued]
+  const jobs = await visibleJobProgress([...active, ...paused, ...queued])
   const count = (statuses: string[], types?: string[]) => groups.filter(group => statuses.includes(group.status) && (!types || types.includes(group.type))).reduce((sum, group) => sum + group._count._all, 0)
   const translationChapterIds = jobs.filter(job => ['TRANSLATE_CHAPTER', 'REPAIR_TRANSLATION', 'EXTRACT_ENTITIES'].includes(job.type) && job.payload).map(job => job.payload!)
   const chapterTitles = new Map((await prisma.chapter.findMany({
@@ -28,9 +29,10 @@ export default defineEventHandler(async () => {
     total: groups.reduce((sum, group) => sum + group._count._all, 0),
     translationEnabled: process.env.INKRAIL_ENABLE_TRANSLATION === 'true',
     counts: {
-      translation: count(['RUNNING', 'CANCEL_REQUESTED'], ['TRANSLATE_CHAPTER', 'REPAIR_TRANSLATION', 'EXTRACT_ENTITIES', 'RECONCILE_DICTIONARY']),
+      translation: count(['RUNNING', 'CANCEL_REQUESTED'], ['TRANSLATE_CHAPTER', 'REPAIR_TRANSLATION', 'EXTRACT_ENTITIES', 'RECONCILE_DICTIONARY', 'TRANSLATE_METADATA']),
       novel: count(['RUNNING', 'CANCEL_REQUESTED'], ['SCRAPE_CHAPTERS']),
-      manga: count(['RUNNING', 'CANCEL_REQUESTED'], ['DOWNLOAD_MANGA']),
+      manga: count(['RUNNING', 'CANCEL_REQUESTED'], ['DOWNLOAD_MANGA', 'DOWNLOAD_ARCHIVE']),
+      torrent: count(['RUNNING', 'CANCEL_REQUESTED'], ['DOWNLOAD_TORRENT']),
       image: count(['RUNNING', 'CANCEL_REQUESTED'], ['GENERATE_CHARACTER_IMAGE', 'DETECT_CHARACTER_SKINS'])
     }
   }

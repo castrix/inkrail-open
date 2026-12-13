@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { ExtensionManager, manifestSchema, fingerprint, signedIndex, unpackPackage } from '../extensions/runtime.mjs'
@@ -23,6 +23,38 @@ test('rejects tampered indexes, incompatible manifests, and unsafe package paths
    // Nested normal files are permitted, but reserved module directory is not used here.
    if (path === 'node_modules/x') continue
    assert.throws(() => unpackPackage(Buffer.from(JSON.stringify({ manifest: manifest('1.0.0'), files: { 'index.mjs': code('1'), [path]: 'bad' } })), manifest('1.0.0')))
+ }
+})
+
+test('MangaDex private environment credentials reach only its runner and are not listed or persisted', async () => {
+ await mkdir('work', { recursive: true }); const root = await mkdtemp(resolve('work', 'extensions-auth-test-'))
+ const manager = new ExtensionManager(root)
+ const envKeys = ['MANGADEX_AUTHENTICATION', 'MANGADEX_CLIENT_ID', 'MANGADEX_CLIENT_SECRET', 'MANGADEX_USERNAME', 'MANGADEX_PASSWORD']
+ const previous = Object.fromEntries(envKeys.map(key => [key, process.env[key]]))
+ try {
+  for (const key of envKeys) process.env[key] = 'fixture-private-value'
+  const state = await manager.load()
+  for (const id of ['mangadex', 'example']) {
+   const m = manifestSchema.parse({ ...manifest('1.0.0'), id, settings: [
+    { key: 'authentication', label: 'Auth', type: 'text' },
+    ...['clientId', 'clientSecret', 'username', 'password'].map(key => ({ key, label: key, type: 'secret' }))
+   ] })
+   const directory = `${id}-test`
+   await mkdir(resolve(root, 'extensions/packages', directory), { recursive: true })
+   await writeFile(resolve(root, 'extensions/packages', directory, 'index.mjs'), `export default { metadata: async () => ({}), search: async (_, ctx) => ({hasCredentials: !!ctx.config.clientSecret && !!ctx.config.password, hasEnvCredentials: !!process.env.MANGADEX_CLIENT_SECRET, auth: ctx.config.authentication}) }`)
+   state.installed[id] = { manifest: m, directory, enabled: true, config: {}, publisher: key }
+  }
+  await manager.save(state)
+  assert.deepEqual(await manager.invoke('mangadex', 'search'), { hasCredentials: true, hasEnvCredentials: false, auth: 'fixture-private-value' })
+  assert.deepEqual(await manager.invoke('example', 'search'), { hasCredentials: false, hasEnvCredentials: false })
+  assert.equal(JSON.stringify(await manager.list()).includes('fixture-private-value'), false)
+  assert.equal(JSON.stringify(await manager.load()).includes('fixture-private-value'), false)
+  await manager.action('mangadex', 'configure', { authentication: 'public' })
+  assert.equal((await manager.invoke('mangadex', 'search')).auth, 'public')
+ } finally {
+  manager.close()
+  for (const envKey of envKeys) { if (previous[envKey] === undefined) delete process.env[envKey]; else process.env[envKey] = previous[envKey] }
+  await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
  }
 })
 
@@ -55,6 +87,27 @@ test('install, runtime update, rollback, crash recovery, publisher pinning and r
   assert.equal((await manager.invoke('example', 'search')).configured, true)
   assert.equal((await manager.list()).installed[0].settings.quality, 'small')
   assert.equal((await manager.list()).installed[0].settings.token, undefined)
+  await manager.removeRepository(key)
+  assert.equal((await manager.list()).repositories.length, 0)
+  assert.equal((await manager.list()).installed[0].repositoryName, 'Test')
+  assert.equal((await manager.invoke('example', 'search')).version, '1.4.0')
+  manager.close(); manager = new ExtensionManager(root)
+  assert.equal((await manager.invoke('example', 'search')).configured, true)
+  assert.equal((await manager.list()).installed[0].settings.quality, 'small')
+  await manager.addRepository(base + '/index.json',key)
+  assert.equal((await manager.list()).installed.length,1)
+  const beforeLocal = structuredClone((await manager.list()).repositories)
+  publish('1.5.0')
+  const bytes = assets.get('/1.5.0.json')
+  await assert.rejects(manager.install('0'.repeat(64), 'example', { index,bytes }), /publisher/)
+  await assert.rejects(manager.install(key, 'example', {index:{...index,signature:'AA=='},bytes}), /signature/)
+  await assert.rejects(manager.install(key, 'example', {index,bytes:Buffer.from('tampered')}), /checksum/)
+  await manager.install(key, 'example', {index,bytes})
+  assert.equal((await manager.invoke('example','search')).version,'1.5.0')
+  assert.equal((await manager.invoke('example','search')).configured,true)
+  assert.deepEqual((await manager.list()).repositories,beforeLocal)
+  await manager.action('example','rollback')
+  assert.equal((await manager.invoke('example','search')).version,'1.4.0')
   await manager.action('example', 'uninstall'); await assert.rejects(manager.invoke('example', 'search')); assert.equal((await manager.load()).owners.example, key)
- } finally { manager.close(); await new Promise(r => server.close(r)); await new Promise(r => setTimeout(r, 300)); await rm(root, { recursive: true, force: true }) }
+ } finally { manager.close(); await new Promise(r => server.close(r)); await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }) }
 })

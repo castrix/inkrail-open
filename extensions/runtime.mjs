@@ -13,8 +13,8 @@ export const manifestSchema = z.object({
   id: sourceId, name: z.string().min(1).max(120), version: z.string().regex(/^\d+\.\d+\.\d+$/), protocol: z.literal(1),
   entry: z.literal('index.mjs'), mediaType: z.enum(['NOVEL', 'MANGA']), contentRating: z.enum(['SAFE', 'ADULT']),
   language: z.string(), baseUrl: z.string().url(), icon: z.string().max(8).default('I'),
-  capabilities: z.array(z.enum(['search', 'browse', 'chapters', 'pages', 'chapter', 'asset', 'resolve', 'browser'])),
-  filters: z.array(field).default([]), settings: z.array(field).default([]),
+  capabilities: z.array(z.enum(['search', 'browse', 'chapters', 'pages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser'])),
+  filters: z.array(field.extend({ browseOnly: z.boolean().optional() })).default([]), settings: z.array(field).default([]),
   sourceLanguage: z.string().default('unknown')
 })
 const releaseSchema = z.object({ manifest: manifestSchema, url: z.string().url(), sha256: z.string().regex(/^[a-f0-9]{64}$/) })
@@ -142,30 +142,53 @@ export class ExtensionManager {
       const index = signedIndex(JSON.parse((await download(url, 2 * 1024 * 1024)).toString()), key)
       const state = structuredClone(await this.load())
       if (state.repositories.some(r => r.fingerprint === index.fingerprint)) throw new Error('Publisher already added; refresh its repository')
-      state.repositories.push({ ...index, url }); await this.save(state); return index
+      state.repositories.push({ ...index, url, updated: Date.now() }); await this.save(state); return index
     })
   }
   async refreshRepository(key) {
     return this.mutate(async () => {
       const state = structuredClone(await this.load()); const repo = state.repositories.find(r => r.fingerprint === key)
       if (!repo) throw new Error('Repository not found')
-      Object.assign(repo, signedIndex(JSON.parse((await download(repo.url, 2 * 1024 * 1024)).toString()), key)); await this.save(state)
+      Object.assign(repo, signedIndex(JSON.parse((await download(repo.url, 2 * 1024 * 1024)).toString()), key), { updated: Date.now() }); await this.save(state)
     })
   }
   async removeRepository(key) {
-    return this.mutate(async () => { const state = structuredClone(await this.load()); state.repositories = state.repositories.filter(r => r.fingerprint !== key); await this.save(state) })
+    return this.mutate(async () => {
+      const state = structuredClone(await this.load())
+      const repo = state.repositories.find(r => r.fingerprint === key)
+      if (!repo) throw new Error('Repository not found')
+      for (const item of Object.values(state.installed)) {
+        if (item.publisher === key) item.repositoryName = repo.name
+      }
+      state.repositories = state.repositories.filter(r => r.fingerprint !== key)
+      await this.save(state)
+    })
   }
   async boot(item) {
     const id = item.manifest.id
     const stateDir = resolve(this.root, 'state', id); await mkdir(stateDir, { recursive: true })
-    const runner = new Runner(resolve(this.root, 'packages', item.directory, 'index.mjs'), item.manifest, item.config || {}, stateDir)
+    const config = { ...(item.config || {}) }
+    if (id === 'mangadex') {
+      const credentials = { authentication: 'MANGADEX_AUTHENTICATION', clientId: 'MANGADEX_CLIENT_ID', clientSecret: 'MANGADEX_CLIENT_SECRET', username: 'MANGADEX_USERNAME', password: 'MANGADEX_PASSWORD' }
+      for (const [key, env] of Object.entries(credentials)) {
+        if (!config[key] && process.env[env] && item.manifest.settings.some(field => field.key === key)) config[key] = process.env[env]
+      }
+    }
+    if (id === 'nhentai' && !config.apiKey && process.env.NHENTAI_API_KEY && item.manifest.settings.some(field => field.key === 'apiKey')) {
+      config.apiKey = process.env.NHENTAI_API_KEY
+    }
+    const runner = new Runner(resolve(this.root, 'packages', item.directory, 'index.mjs'), item.manifest, config, stateDir)
     try { const health = await runner.call('health', {}, 10000); if (health?.protocol !== 1 || !item.manifest.capabilities.every(method => health.methods?.includes(method))) throw new Error('Incompatible source handshake or missing capability'); return runner }
     catch (error) { runner.close(); throw error }
   }
-  async install(key, id) {
+  async install(key, id, localUpdate) {
     sourceId.parse(id)
     return this.mutate(async () => {
-      const state = structuredClone(await this.load()); const repo = state.repositories.find(r => r.fingerprint === key)
+      const state = structuredClone(await this.load())
+      // A local update must have the installed publisher's signature. It may
+      // neither add a new source nor change the configured repository.
+      if (localUpdate && (state.installed[id]?.publisher !== key || state.owners[id] !== key)) throw new Error('Local update requires the existing publisher')
+      const repo = localUpdate ? signedIndex(localUpdate.index, key) : state.repositories.find(r => r.fingerprint === key)
       const release = repo?.packages.find(p => p.manifest.id === id)
       if (!release) throw new Error('Release not found')
       if (state.owners[id] && state.owners[id] !== key) throw new Error('Source ID belongs to a different publisher')
@@ -175,7 +198,7 @@ export class ExtensionManager {
         let cmp = 0; for (let i = 0; i < 3 && !cmp; i++) cmp = a[i] - b[i]
         if (cmp <= 0) throw new Error('Install requires a newer version; use rollback for previous versions')
       }
-      const bytes = await download(release.url, 24 * 1024 * 1024)
+      const bytes = localUpdate ? localUpdate.bytes : await download(release.url, 24 * 1024 * 1024)
       if (createHash('sha256').update(bytes).digest('hex') !== release.sha256) throw new Error('Package checksum mismatch')
       const { manifest, files } = unpackPackage(bytes, release.manifest)
       const directory = `${id}-${manifest.version}-${randomUUID()}`
@@ -184,7 +207,7 @@ export class ExtensionManager {
       let candidate
       try {
         for (const [path, content] of files) { const dest = resolve(target, path); await mkdir(dirname(dest), { recursive: true }); await writeFile(dest, content, { flag: 'wx' }) }
-        const item = { manifest, directory, publisher: key, enabled: old?.enabled ?? true, config: old?.config || {}, previous: old ? { manifest: old.manifest, directory: old.directory } : null }
+        const item = { manifest, directory, publisher: key, repositoryName: repo.name, enabled: old?.enabled ?? true, config: old?.config || {}, previous: old ? { manifest: old.manifest, directory: old.directory } : null }
         candidate = await this.boot(item)
         const active = this.runners.get(id); if (active) await active.drain()
         state.installed[id] = item; state.owners[id] = key; await this.save(state)
@@ -224,7 +247,7 @@ export class ExtensionManager {
     sourceId.parse(id); await this.barrier
     const item = (await this.load()).installed[id]
     if (!item?.enabled) throw unavailable()
-    const allowed = ['health', 'search', 'browse', 'metadata', 'chapters', 'pages', 'chapter', 'asset', 'resolve', 'browser']
+    const allowed = ['health', 'search', 'browse', 'metadata', 'chapters', 'pages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser']
     if (!allowed.includes(method) || (method !== 'health' && method !== 'metadata' && !item.manifest.capabilities.includes(method))) throw new Error('Source does not support this operation')
     let runner = this.runners.get(id)
     if (!runner || runner.closed) {

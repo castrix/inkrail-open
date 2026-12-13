@@ -16,3 +16,5 @@ coverage/
 *.key
 dist/
 InkrailOpen.exe
+.runtime/
+*.figcraft

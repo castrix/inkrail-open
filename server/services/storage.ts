@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { mkdir, rename, rm, writeFile, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import type { Novel, Chapter, MangaPage } from '@prisma/client'
-import { slugify } from '~/server/utils/content'
+import { slugify } from '../utils/content'
+import { imageFormat } from '../utils/image-format'
 
 export function dataRoot() {
   let configured = process.env.DATA_DIR || './data'
@@ -18,8 +19,9 @@ export function chapterDirectory(novel: Pick<Novel, 'slug' | 'sourceSite' | 'sou
   return resolve(novelDirectory(novel), 'chapters', `${String(chapter.position).padStart(6, '0')}--${createHash('sha256').update(chapter.sourceChapterId).digest('hex').slice(0, 20)}`)
 }
 
-export function mangaPagePath(novel: Pick<Novel, 'slug' | 'sourceSite' | 'sourceNovelId'>, page: Pick<MangaPage, 'position' | 'sourceUrl'>) {
-  const extension = page.sourceUrl.match(/\.(jpe?g|png|webp|avif|gif)(?:\?|$)/i)?.[1]?.toLowerCase() || 'jpg'
+export function mangaPagePath(novel: Pick<Novel, 'slug' | 'sourceSite' | 'sourceNovelId'>, page: Pick<MangaPage, 'position' | 'sourceUrl'>, binary?: Buffer) {
+  const extension = binary ? imageFormat(binary) : page.sourceUrl.match(/\.(jpe?g|png|webp|avif|gif)(?:\?|$)/i)?.[1]?.toLowerCase() || 'jpg'
+  if (!extension) throw new Error('The source did not return a supported image')
   return resolve(novelDirectory(novel), 'pages', `${String(page.position).padStart(6, '0')}.${extension}`)
 }
 

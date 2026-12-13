@@ -7,7 +7,7 @@ export function dictionaryBatchSize(value = process.env.DICTIONARY_BATCH_SIZE) {
 export const DICTIONARY_BATCH_MAX_CHARS = 30_000
 
 const entity = z.object({
-  type: z.enum(['CHARACTER', 'PLACE']), matchedEntryId: z.string(), originalName: z.string().min(2),
+  type: z.enum(['CHARACTER', 'PLACE']), matchedEntryId: z.string(), originalName: z.string().trim().min(1),
   translatedName: z.string().min(1), aliases: z.array(z.string()), shortDescription: z.string().min(1), physicalDescription: z.string()
 }).strict()
 

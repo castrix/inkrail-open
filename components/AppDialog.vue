@@ -17,6 +17,6 @@ onBeforeUnmount(() => { dialog.value?.close(); previous?.focus() })
 </script>
 <template>
   <dialog ref="dialog" class="app-dialog" :aria-label="title" aria-modal="true" @keydown="trapFocus" @cancel.prevent="emit('close')" @click="backdropClick">
-    <section class="p-5 sm:p-6"><div class="mb-5 flex items-start justify-between gap-4"><h2 class="font-serif text-2xl">{{ title }}</h2><button type="button" class="btn btn-quiet" aria-label="Close dialog" @click="emit('close')">✕</button></div><slot /></section>
+    <section class="p-5 sm:p-6"><div class="dialog-heading mb-5 flex items-start justify-between gap-4"><h2 class="font-serif text-2xl"><slot name="title">{{ title }}</slot></h2><button type="button" class="btn btn-quiet" aria-label="Close dialog" @click="emit('close')"><ActionIcon name="clear" /></button></div><slot /></section>
   </dialog>
 </template>

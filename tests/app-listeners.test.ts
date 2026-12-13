@@ -15,8 +15,8 @@ describe('app listener discovery', () => {
     ])
   })
 
-  it('recognizes known apps by port or page title', () => {
-    expect(identifyWebApp(32400).name).toBe('Plex')
-    expect(identifyWebApp(43210, 'qBittorrent Web UI').name).toBe('qBittorrent')
+  it('takes names from the service without assigning a preset by port', () => {
+    expect(identifyWebApp(32400).name).toBe('Web service on 32400')
+    expect(identifyWebApp(43210, 'Example Notes').name).toBe('Example Notes')
   })
 })

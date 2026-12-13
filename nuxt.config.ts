@@ -2,7 +2,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: false },
   modules: ['@nuxtjs/tailwindcss'],
-  css: ['~/assets/css/main.css'],
+  css: ['~/assets/css/main.css', '~/assets/css/room.css', '~/assets/css/shelves.css', '~/assets/css/mobile.css', '~/assets/css/title-index.css'],
   runtimeConfig: {
     ownerPassword: '',
     ownerSessionSecret: '',
@@ -25,15 +25,18 @@ export default defineNuxtConfig({
   },
   app: {
     head: {
-      title: 'Inkrail — Personal novel reader',
+      title: 'Inkrail — Library',
+      htmlAttrs: { lang: 'en' },
       link: [
-        { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' },
-        { rel: 'icon', type: 'image/svg+xml', href: '/icon.svg' },
-        { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png' }
+        { rel: 'manifest', href: '/manifest.webmanifest' },
+        { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico?v=ink2' },
+        { rel: 'icon', type: 'image/svg+xml', href: '/icon.svg?v=ink2' },
+        { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png?v=ink2' }
       ],
       meta: [
         { name: 'description', content: 'A self-hosted novel and manga library with installable sources.' },
-        { name: 'color-scheme', content: 'dark light' }
+        { name: 'theme-color', content: '#171620' },
+        { name: 'color-scheme', content: 'dark' }
       ]
     }
   },

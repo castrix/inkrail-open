@@ -1,95 +1,107 @@
 <script setup lang="ts">
-const { data: features } = await useFetch('/api/features')
-const url = ref('')
-const importing = ref(false)
-const openingBrowser = ref(false)
+import type { InternalApi } from 'nitropack/types'
+import { finishedJobStates, torrentFallbackReason } from '~/shared/utils/job-payload'
+const { data: features } = await useLazyFetch('/api/features')
 const message = ref('')
 const error = ref('')
-const { data: downloadSettings } = await useFetch<Array<{ source: string, rateLimit: boolean }>>('/api/downloads/settings')
-const savingSource = ref('')
-const settingsError = ref('')
-const { data: installedSources } = await useFetch<any[]>('/api/sources')
-const sourceNames = computed(() => Object.fromEntries((installedSources.value || []).map(s => [s.id, s.name])))
-async function toggleDownloadLimit(source: string, enabled: boolean) {
-  savingSource.value = source
-  settingsError.value = ''
-  try {
-    await $fetch('/api/downloads/settings', { method: 'PATCH', body: { source, rateLimit: enabled } })
-    const setting = downloadSettings.value?.find(item => item.source === source)
-    if (setting) setting.rateLimit = enabled
-  } catch { settingsError.value = 'Could not save download settings.' }
-  finally { savingSource.value = '' }
-}
-const jobCategory = ref<'translation' | 'novel' | 'manga' | 'image'>(features.value?.translation ? 'translation' : 'novel')
-const jobLimit = ref(100)
-const { data: jobData, refresh: refreshJobs } = await useFetch<any>(() => `/api/jobs?category=${jobCategory.value}&limit=${jobLimit.value}`)
-const jobs = computed<any[]>(() => jobData.value?.items || [])
-const { data: browserControl, refresh: refreshBrowser } = await useFetch<any>('/api/browser/twkan', { immediate: false })
-const { data: activeJobData, refresh: refreshActiveJobs } = await useLazyFetch<any>('/api/jobs/active', { server: false, key: 'active-work' })
-useVisiblePolling(async () => { await refreshJobs(); if (installedSources.value?.some(s => s.id === 'twkan')) await refreshBrowser() }, 10000)
-
-async function importNovel() {
-  importing.value = true; message.value = ''; error.value = ''
-  try {
-    const result: any = await $fetch('/api/novels/import', { method: 'POST', body: { url: url.value } })
-    message.value = `${result.novel.titleOriginal} added with ${result.chapterCount} chapter entries. Archiving has started.`
-    await refreshJobs()
-  } catch (cause: any) {
-    error.value = cause?.data?.statusMessage || cause?.data?.message || cause?.message || 'Import failed.'
-  } finally { importing.value = false }
-}
-
-async function openBrowser() {
-  message.value = ''; error.value = ''; openingBrowser.value = true
-  try {
-    const result: any = await $fetch('/api/browser/twkan', { method: 'POST' })
-    browserControl.value = result
-    if (result.browser.status === 'VERIFICATION_REQUIRED') error.value = result.browser.message
-    else if (result.browser.status === 'ERROR') error.value = `The Windows browser could not open: ${result.browser.message}`
-    else message.value = result.browser.message
-  } catch (cause: any) {
-    error.value = cause?.data?.statusMessage || 'The Windows host could not launch the persistent TWKAN browser.'
-  } finally { openingBrowser.value = false }
-}
-
-const browserState = computed(() => browserControl.value?.browser?.status || 'CLOSED')
-const blockedJobs = computed(() => (activeJobData.value?.items || []).filter((job: any) => job.status === 'WAITING_FOR_ACCESS'))
-const jobTabs = [
+const pending = ref('')
+type QueueResult = InternalApi['/api/jobs']['get']
+type QueueJob = QueueResult['items'][number]
+type QueueTab = QueueResult['category']
+const defaultTabs = [
   { id: 'translation', label: 'Translating' },
   { id: 'novel', label: 'Novel downloads' },
   { id: 'manga', label: 'Manga downloads' },
+  { id: 'torrent', label: 'Torrent downloads' },
   { id: 'image', label: 'Character art' }
 ] as const
+const { data: activeJobData, refresh: refreshActive } = await useLazyFetch('/api/jobs/active', { key: 'workspace-activity' })
+const working = (id: QueueTab) => (activeJobData.value?.counts?.[id] ?? 0) > 0
+// Stable partition by live jobs. A long retry list should never jump a queue
+// ahead of work in progress or change the priority between two busy queues.
+const jobTabs = computed(() => [
+  ...defaultTabs.filter(tab => working(tab.id)),
+  ...defaultTabs.filter(tab => !working(tab.id))
+])
+const lastQueue = useState<QueueTab | null>('workspace-queue-tab', () => null)
+const firstQueue = () => defaultTabs.find(tab => working(tab.id))?.id ?? (features.value?.translation ? 'translation' : 'novel')
+const jobCategory = ref<QueueTab>(lastQueue.value ?? firstQueue())
+// On client navigation the initial responses may arrive in either order.
+// Subsequent polling reorders the buttons without switching the open queue.
+watch(() => !!features.value && !!activeJobData.value, (ready: boolean) => {
+  if (ready && !lastQueue.value) jobCategory.value = firstQueue()
+}, { once: true })
+const jobLimit = ref(25)
+const historyPage = ref(1)
+const historyBody = ref<HTMLElement | null>(null)
+const historyHeight = ref(0)
+function changeHistoryPage(page: number) {
+  // Keep the pager under the reader's finger when the last page is short.
+  historyHeight.value = historyBody.value?.offsetHeight || 0
+  historyPage.value = page
+}
+const { data: response, error: jobsError, refresh: refreshJobs } = await useLazyFetch<QueueResult>('/api/jobs', {
+  key: 'workspace-jobs',
+  query: { category: jobCategory, limit: jobLimit, historyPage }
+})
+// A history page turn should only replace History, including during a slow
+// request or a failed refresh. Never render another tab's rows here.
+const lastResponse = shallowRef<QueueResult>()
+watch(response, (data: QueueResult | undefined | null) => {
+  if (!data || data.category !== jobCategory.value) return
+  lastResponse.value = data
+  historyPage.value = data.history.page
+}, { immediate: true })
+const queueCounts = computed(() => lastResponse.value?.counts)
+const jobData = computed(() => lastResponse.value?.category === jobCategory.value ? lastResponse.value : undefined)
+const jobs = computed<QueueJob[]>(() => jobData.value?.items || [])
+const historyJobs = computed(() => jobs.value.filter((job: QueueJob) => finishedJobStates.includes(job.status)))
+const history = computed(() => jobData.value?.history)
+const paging = computed(() => !!history.value && historyPage.value !== history.value.page && !jobsError.value)
+const historyRange = computed(() => {
+  if (!history.value) return ''
+  const { page, pageSize, total } = history.value
+  const first = (page - 1) * pageSize + 1
+  const last = first + historyJobs.value.length - 1
+  const range = first === last ? [first] : [first, last]
+  return range.map(n => n.toLocaleString('en-US')).join('–') + ' of ' + total.toLocaleString('en-US')
+})
+async function refreshQueue() { await Promise.all([refreshJobs(), refreshActive()]) }
+useVisiblePolling(refreshQueue, 10000)
+const blockedJobs = computed(() => (activeJobData.value?.items || []).filter((job: any) => job.status === 'WAITING_FOR_ACCESS'))
+const sessionLink = computed(() => {
+  const sources = [...new Set<string>(blockedJobs.value.map((job: any) => job.novel?.sourceSite).filter(Boolean))]
+  return { path: '/settings', query: sources.length === 1 ? { source: sources[0] } : undefined }
+})
 const jobSections = computed(() => [
-  { id: 'working', label: 'Working now', jobs: jobs.value.filter((job: any) => job.isWorking) },
-  { id: 'attention', label: 'Needs attention', jobs: jobs.value.filter((job: any) => !job.isWorking && ['RUNNING', 'CANCEL_REQUESTED', 'WAITING_FOR_ACCESS', 'FAILED', 'PARTIAL', 'RATE_LIMITED', 'PAUSED'].includes(job.status)) },
-  { id: 'queued', label: 'Queued · oldest first', jobs: jobs.value.filter((job: any) => job.status === 'PENDING') },
-  { id: 'history', label: 'History · oldest first', jobs: jobs.value.filter((job: any) => ['COMPLETED', 'CANCELED'].includes(job.status)) }
-].filter(section => section.jobs.length))
+  { id: 'working', label: 'Working now', jobs: jobs.value.filter((job: QueueJob) => job.isWorking) },
+  { id: 'queued', label: 'Queued · oldest first', jobs: jobs.value.filter((job: QueueJob) => job.status === 'PENDING') },
+  { id: 'attention', label: 'Needs attention', jobs: jobs.value.filter((job: QueueJob) => !job.isWorking && ['RUNNING', 'CANCEL_REQUESTED', 'WAITING_FOR_ACCESS', 'FAILED', 'PARTIAL', 'RATE_LIMITED', 'PAUSED'].includes(job.status)) }
+].filter(section => section.jobs.length || (section.id === 'attention' && jobData.value?.attention)))
 
-async function selectJobCategory(category: 'translation' | 'novel' | 'manga' | 'image') {
+function selectJobCategory(category: QueueTab) {
+  if (pending.value) return
+  lastQueue.value = category
+  if (category === jobCategory.value) return
+  historyPage.value = 1
+  historyHeight.value = 0
   jobCategory.value = category
-  jobLimit.value = 100
-  await nextTick()
-  await refreshJobs()
+  jobLimit.value = 25
+  message.value = error.value = ''
 }
 
-async function loadMoreJobs() {
-  jobLimit.value += 100
-  await nextTick()
-  await refreshJobs()
+function jobPath(novel: NonNullable<QueueJob['novel']>) {
+  return novel.mediaType === 'MANGA' ? `/manga/${novel.slug}` : `/novels/${novel.slug}`
 }
 
-async function loadAllJobs() {
-  jobLimit.value = jobData.value?.total || jobLimit.value
-  await nextTick()
-  await refreshJobs()
-}
-
-function jobSubtitle(job: any) {
+function jobSubtitle(job: QueueJob) {
   if (job.chapter) return `${job.type === 'EXTRACT_ENTITIES' ? 'Dictionary · ' : job.type === 'REPAIR_TRANSLATION' ? 'Name repair · ' : ''}Chapter ${job.chapter.position} · ${job.chapter.titleTranslated || job.chapter.titleOriginal}`
+  if (job.type === 'TRANSLATE_METADATA') return 'Translating title and details into Indonesian'
   if (job.type === 'RECONCILE_DICTIONARY') return 'Canonicalizing names and translating dictionary descriptions'
+  if (job.type === 'DOWNLOAD_MANGA' && torrentFallbackReason(job.payload)) return 'Direct images · Torrent unavailable'
   if (job.type === 'DOWNLOAD_MANGA') return 'Manga page download'
+  if (job.type === 'DOWNLOAD_TORRENT') return 'Torrent manga download'
+  if (job.type === 'DOWNLOAD_ARCHIVE') return 'Archive download (progress in KB)'
   if (job.type === 'SCRAPE_CHAPTERS') return 'Novel chapter download'
   if (job.type === 'GENERATE_CHARACTER_IMAGE') return 'Codex image generation'
   if (job.type === 'DETECT_CHARACTER_SKINS') return 'Codex skin detection'
@@ -100,25 +112,36 @@ function jobDate(value: string) {
   return new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' }).format(new Date(value))
 }
 
-function jobStatus(job: any) {
+function jobStatus(job: QueueJob) {
+  if (job.status === 'COMPLETED_WITH_SKIPS') return 'With skips'
   return !job.isWorking && ['RUNNING', 'CANCEL_REQUESTED'].includes(job.status) ? 'INTERRUPTED' : job.status.replaceAll('_', ' ')
 }
 
-function browserBadge(status: string) {
-  if (status === 'READY') return 'badge-good'
-  if (status === 'VERIFICATION_REQUIRED') return 'badge-warn'
-  if (status === 'ERROR') return 'badge-bad'
-  return 'badge-muted'
-}
-
-async function resumeJob(id: string) {
-  await $fetch(`/api/jobs/${id}/resume`, { method: 'POST' })
-  await refreshJobs()
-}
-
-async function cancelJob(id: string) {
-  await $fetch('/api/translations/cancel', { method: 'POST', body: { jobIds: [id] } })
-  await refreshJobs()
+async function act(event: MouseEvent, action: 'resume' | 'all' | 'cancel', id = '') {
+  if (pending.value || !jobData.value) return
+  const category = jobCategory.value
+  const launch = prepareFlight('workspace', event)
+  pending.value = id || 'all'
+  error.value = message.value = ''
+  try {
+    if (action === 'cancel') {
+      await $fetch('/api/translations/cancel', { method: 'POST', body: { jobIds: [id] } })
+      message.value = 'Cancellation requested.'
+    } else {
+      const result = action === 'all'
+        ? await $fetch('/api/jobs/resume-all', { method: 'POST', body: { category } })
+        : await $fetch(`/api/jobs/${id}/resume`, { method: 'POST' })
+      const n = result.resumed
+      if (n > 0) launch()
+      message.value = (n ? `Resumed ${n} job${n === 1 ? '' : 's'}.` : 'No jobs to resume.') +
+        (result.skipped ? ` ${result.skipped} skipped.` : '')
+    }
+  } catch (e: any) {
+    error.value = e.data?.statusMessage || 'Could not update the queue. Try again.'
+  } finally {
+    await refreshQueue()
+    pending.value = ''
+  }
 }
 
 function badge(status: string) {
@@ -132,92 +155,128 @@ function badge(status: string) {
 
 <template>
   <div class="mx-auto max-w-6xl px-5 py-10 md:py-14">
-    <div class="mb-10 flex flex-col justify-between gap-5 md:flex-row md:items-end">
-      <div>
-        <p class="mb-3 text-xs font-semibold uppercase tracking-[.24em] text-gold">Workspace</p>
-        <h1 class="font-serif text-4xl font-semibold md:text-5xl">Collect and translate</h1>
-        <p class="mt-3 text-sm text-muted">Downloads and translation jobs from your installed sources.</p>
-      </div>
-      <NuxtLink to="/admin/glossary" class="btn btn-quiet">Manage glossary</NuxtLink>
+    <header class="shelf-title">
+      <h1>Workspace</h1>
+      <nav class="flex items-center gap-3 text-sm text-gold" aria-label="Workspace">
+        <NuxtLink to="/settings" class="inline-flex min-h-11 min-w-11 items-center justify-center" aria-label="Settings" title="Settings"><NavPortrait name="settings" /></NuxtLink>
+        <NuxtLink to="/admin/glossary" class="inline-flex min-h-11 items-center">Glossary</NuxtLink>
+      </nav>
+    </header>
+    <div v-if="blockedJobs.length" class="access-note">
+      <div><strong>Downloads waiting for access</strong><p>Already verified on the host PC? Resume the waiting jobs. The browser window can stay closed.</p></div>
+      <NuxtLink :to="sessionLink"><ActionIcon name="browser" /> Browser sessions</NuxtLink>
     </div>
 
-    <div v-if="blockedJobs.length" class="mb-8 rounded-2xl border border-[#d4a85f]/30 bg-[#d4a85f]/10 p-5 text-[#f0cb88]">
-      <div class="font-semibold">Source access needs attention</div>
-      <p class="mt-1 text-sm opacity-80">{{ blockedJobs.length }} archive job{{ blockedJobs.length === 1 ? '' : 's' }} paused after detecting a challenge or access block. Open the Windows browser, complete verification, then resume the job below.</p>
-      <button class="btn btn-quiet mt-4" :disabled="openingBrowser" @click="openBrowser">Open browser on Windows</button>
-    </div>
-
-    <p v-if="!features?.translation" class="mt-5 rounded-xl border border-gold/30 p-4 text-sm">Translation is disabled. Downloads still work. Existing translation jobs wait until you set INKRAIL_ENABLE_TRANSLATION=true in tray Settings → Edit configuration, then apply configuration and restart.</p>
-    <section class="mt-8">
-      <div class="mb-4 flex items-end justify-between gap-4"><div><p class="text-xs uppercase tracking-[.18em] text-muted">Job history</p><h2 class="mt-1 font-serif text-3xl font-semibold">Workspace queue</h2></div><button class="text-sm text-gold" @click="() => refreshJobs()">Refresh</button></div>
-      <div class="mb-4 flex gap-1 overflow-x-auto rounded-xl border border-white/10 bg-white/[.025] p-1">
-        <button v-for="tab in jobTabs" :key="tab.id" class="flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition" :class="jobCategory === tab.id ? 'bg-white/10 text-white' : 'text-muted hover:text-white/70'" @click="selectJobCategory(tab.id)">
-          {{ tab.label }} <span class="rounded-full bg-black/20 px-1.5 py-0.5 text-[9px]">{{ jobData?.counts?.[tab.id] || 0 }}</span>
+    <p v-if="features && !features.translation" class="mt-5 rounded-xl border border-gold/30 p-4 text-sm">Translation is disabled. Downloads still work. Existing translation jobs wait until you set INKRAIL_ENABLE_TRANSLATION=true in tray Settings → Edit configuration, then apply configuration and restart.</p>
+    <WorkerSettings @activity="refreshQueue" />
+    <section class="workspace-queue mt-5">
+      <div class="mb-4 flex items-end justify-between gap-4"><h2 class="font-serif text-3xl font-semibold">Queue</h2><button class="text-sm text-gold" @click="refreshQueue" :disabled="!!pending"><ActionIcon name="retry" /> Refresh</button></div>
+      <OverflowTabs label="Worker queues" class="queue-tabs mb-4" strip-class="job-tabs flex gap-1 rounded-xl border border-white/10 bg-white/[.025] p-1">
+        <button v-for="tab in jobTabs" :key="tab.id" :data-working="working(tab.id) || undefined" :aria-pressed="jobCategory === tab.id" :disabled="!!pending" class="flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition" :class="jobCategory === tab.id ? 'bg-white/10 text-white' : 'text-muted hover:text-white/70'" @click="selectJobCategory(tab.id)">
+          {{ tab.label }} <span class="min-w-6 rounded-full bg-black/20 px-1.5 py-0.5 text-[9px] tabular-nums">{{ queueCounts?.[tab.id] ?? '…' }}</span>
         </button>
-      </div>
-      <div class="space-y-5">
-        <div v-if="!jobs.length" class="surface rounded-2xl px-6 py-12 text-center text-sm text-muted">No jobs in this category yet.</div>
+      </OverflowTabs>
+      <p v-if="error" role="alert" class="queue-notice text-[#ffafa6]">{{ error }}</p>
+      <p v-else-if="message" role="status" class="queue-notice text-[#80ebc6]">{{ message }}</p>
+      <div class="space-y-5 queue-results">
+        <p v-if="jobsError" role="alert">{{ jobData ? 'Could not refresh the queue.' : 'Could not load the queue.' }} <button class="text-gold" @click="refreshJobs()">Retry</button></p>
+        <LoadingSkeleton v-else-if="!jobData" variant="jobs" :count="2" label="Loading queue" />
+        <div v-else-if="!jobs.length" class="surface grid min-h-[186px] place-content-center rounded-2xl px-6 py-12 text-center text-sm text-muted">No jobs in this category yet.</div>
         <section v-for="section in jobSections" :key="section.id">
-          <div class="mb-2 flex items-center gap-2 px-1"><span v-if="section.id === 'working'" class="h-2 w-2 animate-pulse rounded-full bg-gold" /><h3 class="text-xs font-semibold uppercase tracking-[.16em]" :class="section.id === 'working' ? 'text-gold' : 'text-muted'">{{ section.label }}</h3><span class="text-[10px] text-muted">{{ section.jobs.length }}</span></div>
-          <div class="surface overflow-hidden rounded-2xl">
-            <div v-for="job in section.jobs" :key="job.id" class="grid gap-3 border-b px-4 py-4 last:border-0 sm:px-5 md:grid-cols-[minmax(0,1fr)_auto_190px] md:items-center" :class="section.id === 'working' ? 'border-gold/15 bg-gold/[.055] ring-1 ring-inset ring-gold/20' : 'border-white/8'">
+          <div class="queue-heading">
+            <span v-if="section.id === 'working'" class="h-2 w-2 animate-pulse rounded-full bg-gold" />
+            <h3 :class="section.id === 'working' ? 'text-gold' : 'text-muted'">{{ section.label }}</h3>
+            <span class="count">{{ section.id === 'attention' ? jobData?.attention : section.jobs.length }}</span>
+            <button v-if="section.id === 'attention' && jobData?.resumable" type="button" class="resume-all"
+              :disabled="!!pending" @click="act($event, 'all')" aria-label="Resume all">
+              <ActionIcon name="play" /> {{ pending === 'all' ? 'Resuming…' : 'Resume all' }}
+              <span v-if="jobData.resumable !== jobData.attention && !pending">({{ jobData.resumable }})</span>
+            </button>
+          </div>
+          <p v-if="section.id === 'attention' && !section.jobs.length" class="queue-notice text-muted">Load more to see individual jobs.</p>
+          <div v-else class="surface overflow-hidden rounded-2xl">
+            <div v-for="job in section.jobs" :key="job.id" class="queue-row grid gap-3 border-b px-4 py-4 last:border-0 sm:px-5 md:grid-cols-[minmax(0,1fr)_auto_190px] md:items-center" :class="section.id === 'working' ? 'border-gold/15 bg-gold/[.055] ring-1 ring-inset ring-gold/20' : 'border-white/10'">
               <div class="min-w-0">
-                <div class="flex items-center gap-2"><span v-if="section.id === 'working'" class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-gold" /><NuxtLink v-if="job.novel?.slug" :to="job.novel.mediaType === 'MANGA' ? `/manga/${job.novel.slug}` : `/novels/${job.novel.slug}`" class="truncate font-medium hover:text-gold">{{ job.novel.titleOriginal }}</NuxtLink><span v-else class="truncate font-medium">Pending title</span></div>
+                <div class="flex items-center gap-2"><span v-if="section.id === 'working'" class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-gold" /><NuxtLink v-if="job.novel?.slug" :to="jobPath(job.novel)" class="truncate font-medium hover:text-gold">{{ job.novel.titleOriginal }}</NuxtLink><span v-else class="truncate font-medium">Pending title</span></div>
                 <div class="mt-1 truncate text-xs text-muted">{{ jobSubtitle(job) }}</div>
                 <div class="mt-1 flex items-center gap-2 text-[10px] text-muted"><span>Queued {{ jobDate(job.createdAt) }}</span><span v-if="job.status === 'PENDING' && job.priority" class="rounded-full bg-gold/10 px-1.5 py-0.5 font-semibold text-gold">Priority</span></div>
               </div>
-              <div class="flex items-center gap-2"><span class="badge" :class="badge(job.isWorking ? job.status : jobStatus(job))">{{ jobStatus(job) }}</span><button v-if="['WAITING_FOR_ACCESS','FAILED','PARTIAL'].includes(job.status)" class="text-xs text-gold" :disabled="!features?.translation && !['SCRAPE_CHAPTERS', 'DOWNLOAD_MANGA'].includes(job.type)" @click="resumeJob(job.id)">Resume</button><button v-if="job.type === 'TRANSLATE_CHAPTER' && ['PENDING','RUNNING','CANCEL_REQUESTED'].includes(job.status)" class="text-xs text-[#efa58b]" @click="cancelJob(job.id)">Cancel</button></div>
+              <div class="flex items-center gap-2">
+                <span class="badge" :class="badge(job.isWorking ? job.status : jobStatus(job))">{{ jobStatus(job) }}</span>
+                <button v-if="job.canResume" class="job-action text-gold" :disabled="!!pending" @click="act($event, 'resume', job.id)">
+                  {{ pending === job.id ? 'Resuming…' : 'Resume' }}
+                </button>
+                <NuxtLink v-else-if="section.id === 'attention' && ['SCRAPE_CHAPTERS','DOWNLOAD_MANGA','DOWNLOAD_TORRENT'].includes(job.type) && !['RUNNING','CANCEL_REQUESTED'].includes(job.status)" class="job-action text-gold" to="/extensions">Check source</NuxtLink>
+                <button v-if="job.type === 'TRANSLATE_CHAPTER' && ['PENDING','RUNNING','CANCEL_REQUESTED'].includes(job.status)" class="job-action text-[#efa58b]" :disabled="!!pending" @click="act($event, 'cancel', job.id)">Cancel</button>
+              </div>
               <div>
                 <div class="mb-1 flex justify-between text-[11px] text-muted"><span>{{ job.progress }}/{{ job.total }}</span><span>{{ job.total ? Math.round(job.progress / job.total * 100) : 0 }}%</span></div>
-                <div class="h-1.5 overflow-hidden rounded-full bg-white/8"><div class="h-full bg-gold transition-all" :class="section.id === 'working' && !job.progress ? 'w-1/3 animate-pulse' : ''" :style="job.progress ? { width: `${job.total ? job.progress / job.total * 100 : 0}%` } : undefined" /></div>
+                <div class="h-1.5 overflow-hidden rounded-full bg-white/10"><div class="h-full bg-gold transition-all" :class="section.id === 'working' && !job.progress ? 'w-1/3 animate-pulse' : ''" :style="section.id === 'working' && !job.progress ? undefined : { width: (job.total ? Math.min(100, job.progress / job.total * 100) : 0) + '%' }" /></div>
                 <div v-if="job.error" class="mt-2 line-clamp-2 text-xs text-[#efa58b]">{{ job.error }}</div>
               </div>
             </div>
           </div>
         </section>
       </div>
-      <div v-if="jobData?.hasMore" class="mt-5 flex flex-wrap justify-center gap-3"><button class="btn btn-quiet" @click="loadMoreJobs">Load 100 more · {{ jobs.length }} of {{ jobData.total }}</button><button class="btn btn-quiet" @click="loadAllJobs">Show all {{ jobData.total }}</button></div>
-      <p v-else-if="jobs.length" class="mt-4 text-center text-[10px] text-muted">Showing all {{ jobData?.total }} jobs in this category.</p>
-    </section>
-    <details class="mt-8"><summary class="btn btn-quiet cursor-pointer">Advanced source tools</summary><div class="mt-5">    <section class="surface mb-6 rounded-2xl p-6">
-      <h2 class="font-serif text-2xl font-semibold">Download workers</h2>
-      <p class="mt-2 text-sm text-muted">Each source downloads independently. Turn rate limiting off to skip pacing and automatic cooldown waits. Sources can still reject requests; immediate retries are limited to three. Changes apply during active downloads.</p>
-      <div class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label v-for="setting in downloadSettings" :key="setting.source" class="rounded-xl border border-white/10 p-4">
-          <span class="block font-semibold">{{ sourceNames[setting.source] }}</span>
-          <span class="mt-3 flex items-center gap-2 text-sm text-white/65"><input type="checkbox" :checked="setting.rateLimit" :disabled="Boolean(savingSource)" @change="toggleDownloadLimit(setting.source, ($event.target as HTMLInputElement).checked)" />Use rate limit</span>
-        </label>
+      <div v-if="jobData?.hasMore" class="mt-4 flex flex-wrap justify-center gap-3">
+        <button class="btn btn-quiet" @click="jobLimit = Math.min(jobLimit + 25, 100000)">Load more · {{ jobLimit }} of {{ jobData.queueTotal }}</button>
+        <button v-if="jobData.queueTotal <= 100000" class="btn btn-quiet" @click="jobLimit = jobData.queueTotal">Show all {{ jobData.queueTotal }} unfinished</button>
       </div>
-      <p v-if="settingsError" class="mt-3 text-sm text-[#efad95]">{{ settingsError }}</p>
-    </section>
-    <div v-if="installedSources?.some(s => s.id === 'twkan')" class="grid gap-6 lg:grid-cols-[1.15fr_.85fr]">
-      <section class="surface rounded-2xl p-6 md:p-8">
-        <span class="badge badge-good">TWKAN adapter</span>
-        <h2 class="mt-5 font-serif text-2xl font-semibold">Import a novel</h2>
-        <p class="mt-2 text-sm leading-6 text-muted">Paste either the landing page or full-directory URL. Impit is attempted first; the persistent browser is used when rendering or manual verification is needed.</p>
-        <form class="mt-6" @submit.prevent="importNovel">
-          <label class="mb-2 block text-xs font-semibold uppercase tracking-[.14em] text-muted">TWKAN URL</label>
-          <input aria-label="TWKAN book URL" v-model="url" class="field" type="url" required />
-          <button class="btn btn-primary mt-4" :disabled="importing">{{ importing ? 'Reading directory…' : 'Import and archive' }}</button>
-        </form>
-        <p v-if="message" class="mt-5 rounded-xl bg-moss/20 p-4 text-sm text-[#b8d8c3]">{{ message }}</p>
-        <p v-if="error" class="mt-5 rounded-xl bg-rust/15 p-4 text-sm text-[#efad95]">{{ error }}</p>
-      </section>
-
-      <section class="surface rounded-2xl p-6 md:p-8">
-        <div class="flex items-center justify-between gap-3"><span class="badge" :class="browserBadge(browserState)">{{ browserState.replaceAll('_', ' ') }}</span><span class="text-[10px] uppercase tracking-[.14em] text-muted">{{ browserControl?.remoteControlEnabled ? 'Tailnet control enabled' : 'Local control only' }}</span></div>
-        <h2 class="mt-5 font-serif text-2xl font-semibold">Windows browser session</h2>
-        <p class="mt-2 text-sm leading-6 text-muted">Open the persistent TWKAN profile on this Windows host from localhost or your private Tailscale reader. If verification appears, this panel will warn you while the host browser waits for manual completion.</p>
-        <button class="btn btn-quiet mt-6" :disabled="openingBrowser" @click="openBrowser">{{ openingBrowser ? 'Opening on Windows…' : 'Open TWKAN browser' }}</button>
-        <div v-if="browserState === 'VERIFICATION_REQUIRED'" class="mt-5 rounded-xl border border-[#d4a85f]/30 bg-[#d4a85f]/10 p-4 text-sm text-[#f0cb88]">
-          <div class="font-semibold">Verification required on the Windows host</div>
-          <div class="mt-1 text-xs leading-5 opacity-80">{{ browserControl?.browser?.message }} Complete it in the opened browser, then this status will update automatically.</div>
+      <section v-if="history?.total" class="job-history" aria-labelledby="history-heading">
+        <div class="history-header">
+          <div class="queue-heading">
+            <h3 id="history-heading" class="text-muted">History</h3>
+            <span class="count" role="status">{{ historyRange }}</span>
+          </div>
+          <JobHistoryPager v-if="history.pageCount > 1" :page="history.page" :page-count="history.pageCount"
+            :busy="paging" @change="changeHistoryPage" />
         </div>
-        <div v-else-if="browserState === 'ERROR'" class="mt-5 rounded-xl bg-rust/15 p-4 text-sm text-[#efad95]">{{ browserControl?.browser?.message }}</div>
-        <div v-else-if="browserState === 'READY'" class="mt-5 rounded-xl bg-moss/20 p-4 text-xs leading-5 text-[#b8d8c3]">Ready on Windows · {{ browserControl?.browser?.title || browserControl?.browser?.url }}</div>
+        <div ref="historyBody" :aria-busy="paging" :style="{ minHeight: historyHeight + 'px' }">
+          <LoadingSkeleton v-if="paging" variant="chapters" :count="Math.min(history.pageSize, history.total - (historyPage - 1) * history.pageSize)" label="Loading history" />
+          <ol v-else class="surface overflow-hidden rounded-2xl">
+            <li v-for="job in historyJobs" :key="job.id" class="history-row">
+              <NuxtLink v-if="job.novel?.slug" :to="jobPath(job.novel)" :title="job.novel.titleOriginal" class="truncate font-medium hover:text-gold">{{ job.novel.titleOriginal }}</NuxtLink>
+              <span v-else class="truncate font-medium">{{ job.novel?.titleOriginal || jobSubtitle(job) }}</span>
+              <span class="badge" :class="badge(job.status)">{{ jobStatus(job) }}</span>
+              <span class="truncate text-xs text-muted" :title="jobSubtitle(job)">{{ job.novel?.titleOriginal ? jobSubtitle(job) : '' }}</span>
+              <time :datetime="job.completedAt || job.updatedAt || job.createdAt">{{ jobDate(job.completedAt || job.updatedAt || job.createdAt) }}</time>
+              <p v-if="['UNAVAILABLE','COMPLETED_WITH_SKIPS'].includes(job.status)" class="text-xs text-muted">
+                {{ job.progress }} downloaded · {{ job.total - job.progress }} unavailable at the source
+              </p>
+              <p v-else-if="job.error" class="line-clamp-2 text-xs text-muted">{{ job.error }}</p>
+            </li>
+          </ol>
+        </div>
       </section>
-    </div>
-
-</div></details>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.queue-heading { display:flex; align-items:center; gap:7px; min-height:34px; padding:0 2px; }
+.queue-heading h3 { font-size:.74rem; font-weight:650; text-transform:uppercase; letter-spacing:.1em; }
+.count { font-size:.76rem; font-variant-numeric:tabular-nums; color:var(--muted); }
+.job-history { margin-top:16px; }
+.queue-results:empty + .job-history { margin-top:0; }
+.history-header { display:flex; align-items:center; justify-content:space-between; gap:0 12px; flex-wrap:wrap; margin-bottom:4px; }
+.history-header .queue-heading { flex:1 0 auto; gap:12px; }
+.history-row { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto; gap:3px 10px; padding:10px 14px; min-height:64px; }
+.history-row + .history-row { border-top:1px solid var(--line); }
+.history-row .badge, .history-row time { justify-self:end; }
+.history-row time { font-size:.7rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+.history-row p { grid-column:1/-1; }
+.job-history :deep(.sk-row) { min-height:64px; }
+@media(max-width:550px) {
+  .history-header .queue-heading { flex-basis:100%; justify-content:space-between; min-height:24px; }
+  .history-header nav { width:100%; }
+  .history-row { padding:9px 11px; }
+}
+.queue-notice { margin:6px 0 12px; font-size:.84rem; }
+.resume-all, .job-action, .access-note a { display:inline-flex; justify-content:center; align-items:center; min-height:44px; gap:5px; font-size:.82rem; font-weight:600; }
+.resume-all { margin-left:auto; color:var(--accent); }
+.resume-all svg { fill:currentColor; stroke:none; width:16px; height:16px; }
+.access-note { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 12px; padding:12px 14px; margin-bottom:12px; border-radius:14px; background:var(--accent-soft); font-size:.85rem; }
+.access-note p { margin-top:3px; color:var(--muted); }
+.access-note a { color:var(--accent); }
+@media(max-width:359px){ .queue-heading h3 { letter-spacing:.02em; font-size:.7rem; } .resume-all { gap:2px; font-size:.78rem; } }
+</style>

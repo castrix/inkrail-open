@@ -4,12 +4,15 @@ import { basename } from 'node:path'
 
 type Pending = { resolve: (value: any) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }
 type Timing = { startupMs?: number, threadStartMs?: number, turnAckMs?: number, turnStartedAt?: number, firstOutputAt?: number, firstOutputKind?: string, turnCompletedAt?: number, cleanupMs?: number, threadId?: string }
-type Active = { threadId: string, turnId?: string, text: string, timing: Timing, resolve: (text: string) => void, reject: (error: Error) => void }
+class IdleTurnError extends Error {}
+
+type Active = { onProgress: () => void, threadId: string, turnId?: string, text: string, timing: Timing, resolve: (text: string) => void, reject: (error: Error) => void }
 export interface CodexRunOptions {
   cwd: string
   prompt: string
   model?: string
   effort?: string
+  idleTimeoutMs?: number
   outputSchema?: unknown
   referenceImage?: string | null
   sandbox?: 'read-only' | 'workspace-write'
@@ -90,6 +93,7 @@ export class CodexAppServer {
     if (!active || params?.threadId !== active.threadId) return
     const modelOutput = ['item/agentMessage/delta', 'item/reasoning/textDelta', 'item/reasoning/summaryTextDelta'].includes(message.method)
       || (['item/started', 'item/completed'].includes(message.method) && ['agentMessage', 'reasoning', 'commandExecution', 'mcpToolCall', 'fileChange', 'webSearch', 'imageGeneration'].includes(params.item?.type))
+    if (modelOutput) active.onProgress()
     if (modelOutput && active.timing.firstOutputAt === undefined) {
       active.timing.firstOutputAt = performance.now()
       active.timing.firstOutputKind = params.item?.type || message.method
@@ -134,7 +138,14 @@ export class CodexAppServer {
       let threadId: string | undefined
       const timing: Timing = {}
       try {
-        const result = await this.runFresh(options, timing)
+        let result
+        try {
+          result = await this.runFresh(options, timing)
+        } catch (error) {
+          if (!(error instanceof IdleTurnError) || options.signal?.aborted) throw error
+          console.warn('[codex] Retrying stalled job', basename(options.cwd))
+          result = await this.runFresh(options, {})
+        }
         threadId = result.threadId
         status = 'completed'
         return result
@@ -177,6 +188,12 @@ export class CodexAppServer {
     timing.threadId = thread.id
     const pid = this.pid
     let timer: ReturnType<typeof setTimeout> | undefined
+    let idleTimer: ReturnType<typeof setTimeout> | undefined
+    const onProgress = () => {
+      if (!options.idleTimeoutMs) return
+      if (idleTimer) idleTimer.refresh()
+      else idleTimer = setTimeout(() => this.fail(new IdleTurnError('Codex turn stopped producing output')), options.idleTimeoutMs)
+    }
     let abortTimer: ReturnType<typeof setTimeout> | undefined
     let interrupting = false
     const interrupt = () => {
@@ -189,7 +206,7 @@ export class CodexAppServer {
     try {
       options.signal?.throwIfAborted()
       const completion = new Promise<string>((resolve, reject) => {
-        this.active = { threadId: thread.id, text: '', timing, resolve, reject }
+        this.active = { onProgress, threadId: thread.id, text: '', timing, resolve, reject }
       })
       // Attach immediately, including while turn/start is waiting for its response.
       void completion.catch(() => undefined)
@@ -204,6 +221,7 @@ export class CodexAppServer {
       })
       timing.turnAckMs = Math.round(performance.now() - timing.turnStartedAt)
       if (this.active) this.active.turnId = result.turn.id
+      onProgress()
       if (options.signal?.aborted) interrupt()
       const text = await completion
       options.signal?.throwIfAborted()
@@ -212,6 +230,7 @@ export class CodexAppServer {
       const cleanupAt = performance.now()
       clearTimeout(timer)
       clearTimeout(abortTimer)
+      clearTimeout(idleTimer)
       options.signal?.removeEventListener('abort', interrupt)
       this.active = undefined
       if (this.child) {

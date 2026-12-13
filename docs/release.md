@@ -1,11 +1,38 @@
-# Inkrail Open releases
+# Prepare an Inkrail Open release
 
-The code was copied through an explicit application-code inclusion list. The original library, settings, browser profiles, `.env`, backups, logs, build outputs, and Git history were excluded. Runtime values and source-specific secrets are configured after installation. Default authentication secrets were removed. The personal prefilled import URL was removed.
+The Windows build includes the source checkout, production runtime and tray launcher. The first-run wizard installs the locked dependencies and prepares a new owner configuration. Website adapters ship separately through [Inkrail sources](https://github.com/castrix/inkrail-sources).
 
-Website adapters and parser/transport tests are maintained in the independent `inkrail-sources` repository. The public catalog currently contains MangaDex, TWKAN, and two synthetic examples. Core retains small compatibility helpers for old API callers and Tachimanga import mappings, while newly installed sources use generic routes and capability-based source lists.
+## Check the release
 
-Push a semantic version tag such as `v0.1.0` to build a GitHub release. The release workflow runs the typecheck and test suite, builds Nuxt for production, compiles `InkrailOpen.exe`, and publishes a Windows ZIP plus its SHA-256 checksum. The ZIP starts from `git archive`, so ignored local data, credentials, dependencies, logs, work files, and Git history cannot enter the package. It then adds only the freshly built launcher and `.output` directory.
+Use a clean Windows x64 checkout with Node.js 24 or newer and Windows .NET Framework 4.x. Keep host credentials, configuration, signing keys, user data and local profiles outside the checkout.
 
-The release remains dependent on Node.js 24+ with npm. On first launch, the wizard detects or installs Node.js, installs exact dependencies from `package-lock.json`, initializes the private environment and database, and reuses the included production build.
+```sh
+npm ci
+npx playwright install chromium webkit
+npm run typecheck
+npm test
+npm run test:manga-sync
+npm run test:libraries
+npm run test:downloads
+npm run build
+npm run test:ui:local
+npm run check:public
+```
 
-The included MIT license is the default for original Inkrail code. Review the included notices and any later contributed assets before distributing a release. This is an initial modular release, not a security-audited sandbox. Existing optional AI workflows remain language-specific in parts; the core reader and extension protocol support arbitrary source languages.
+The browser suite uses a temporary server and sample data. Browser storage and HTTPS offline reading need a separate device check. For new screenshots, run `npm run docs:capture`, review the files in `public/docs-media/`, update the relevant guides and rebuild. The desktop and mobile guides read the same Markdown files as GitHub.
+
+## Package locally
+
+Commit the reviewed source on the release branch. Verify that `package.json` and the lockfile agree on the version. Build from the same source with no private environment file present.
+
+```powershell
+npm run build
+powershell -NoProfile -File scripts/launcher/build.ps1
+npm run package:windows
+```
+
+The output is a ZIP and a SHA-256 file in `work/release/`. Verify the hash, extract to a fresh directory and test a new installation. Check the empty library, owner sign-in, guides, installed sources and tray startup. Confirm that the distributed files contain no machine paths, user configuration, local apps or databases.
+
+## Publish separately
+
+A version tag matching the package version triggers the Windows release workflow. Local builds and packaging leave GitHub unchanged. Review the release notes, licenses and signed source catalog before publishing. Preserve the previous release for upgrades and rollback.

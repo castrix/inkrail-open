@@ -15,7 +15,7 @@ export function useMangaSourceHydration(sourceSite: string, sourceNovelId: strin
   }
 
   async function hydrateLocal() {
-    const state = await $fetch<any>(`/api/manga/local/${sourceSite}/${sourceNovelId}`)
+    const state: any = await $fetch(`/api/manga/local/${sourceSite}/${sourceNovelId}`)
     if (!book.value) return
 
     book.value.localNovel = state.localNovel

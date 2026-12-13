@@ -1,0 +1,74 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { baiduSettings, runBaiduSync } from '../server/services/baidu-sync'
+
+vi.mock('../server/lib/prisma', () => ({ default: { scrapeJob: { findMany: async () => [
+  { payload: JSON.stringify({ torrent: { hash: 'hash' } }) }
+] } } }))
+
+let root: string
+const day = (n: number, hour = 2) => new Date(2026, 10, n, hour)
+const client = () => ({ account: vi.fn(async () => '123'), mkdir: vi.fn(), upload: vi.fn(async (_local: string, _remote: string) => {}) })
+async function file(name: string, body = 'abc') {
+  const path = join(root, name)
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, body)
+}
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'inkrail-baidu-'))
+  vi.stubEnv('DATA_DIR', root)
+})
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  await rm(root, { recursive: true, force: true })
+})
+it('uploads each download tree only when due and only when content changes', async () => {
+  const api = client()
+  for (const path of ['library/book/page', 'archives/a.archive', 'torrents/hash/book.zip', 'archives/a.part.etag',
+    'archives/media-cache/img', 'archives/job.clipdrop/temp', 'library/book/file.tmp', 'torrents/incomplete/content.zip', 'database/private']) await file(path)
+  await runBaiduSync(day(1, 1), api)
+  expect(api.account).not.toHaveBeenCalled()
+  await Promise.all([runBaiduSync(day(1), api), runBaiduSync(day(1), api)])
+  expect(api.upload.mock.calls.map(call => call[1])).toEqual(['/inkrail-open/library/book/page', '/inkrail-open/archives/a.archive', '/inkrail-open/torrents/hash/book.zip'])
+  await file('library/book/page', 'xyz')
+  await file('archives/a.archive')
+  await runBaiduSync(day(1), api)
+  expect(api.upload).toHaveBeenCalledTimes(3)
+  await runBaiduSync(day(2), api)
+  expect(api.upload).toHaveBeenCalledTimes(4)
+  expect(api.upload.mock.lastCall?.[1]).toBe('/inkrail-open/library/book/page')
+  await runBaiduSync(day(3), api)
+  expect(api.upload).toHaveBeenCalledTimes(4)
+})
+it('persists pause, stops between files and retries unconfirmed uploads', async () => {
+  const api = client()
+  await file('library/a')
+  await file('archives/b')
+  api.upload.mockImplementationOnce(async () => { await baiduSettings(true) })
+  await runBaiduSync(day(1), api)
+  expect((await baiduSettings()).paused).toBe(true)
+  await runBaiduSync(day(2), api)
+  expect(api.upload).toHaveBeenCalledTimes(1)
+  await baiduSettings(false)
+  api.upload.mockRejectedValueOnce(new Error('Offline'))
+  await runBaiduSync(day(2), api)
+  expect((await baiduSettings()).message).toContain('1 failed')
+  await runBaiduSync(day(3), api)
+  expect(api.upload.mock.calls.map(call => call[1])).toEqual(['/inkrail-open/library/a', '/inkrail-open/archives/b', '/inkrail-open/archives/b'])
+})
+it('resumes a requested initial backup outside the 2 AM window, including a partially successful batch', async () => {
+  for (const name of ['a','b','c','d']) await file('library/' + name)
+  const api = { ...client(), uploadGroup: vi.fn(async (_paths: string[], _parent: string) => {}) }
+  await baiduSettings(true)
+  await runBaiduSync(day(1, 11), api, true)
+  expect((await baiduSettings()).initialPending).toBe(true)
+  await baiduSettings(false)
+  api.uploadGroup.mockRejectedValueOnce(Object.assign(new Error('Incomplete'), {completedPaths:['/inkrail-open/library/a']}))
+  await runBaiduSync(day(1, 12), api)
+  expect(await baiduSettings()).toMatchObject({initialPending:true, totalFiles:4, checkedFiles:1})
+  await runBaiduSync(day(1, 13), api, true)
+  expect(api.uploadGroup.mock.lastCall?.[0].length).toBe(3)
+  expect(await baiduSettings()).toMatchObject({initialPending:false, totalFiles:4, checkedFiles:4})
+})

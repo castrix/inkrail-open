@@ -8,7 +8,7 @@ export function summarize(groups) {
     result.active += count
     if (['TRANSLATE_CHAPTER', 'REPAIR_TRANSLATION'].includes(group.type)) result.translation += count
     else if (['EXTRACT_ENTITIES', 'RECONCILE_DICTIONARY'].includes(group.type)) result.dictionary += count
-    else if (['SCRAPE_CHAPTERS', 'DOWNLOAD_MANGA'].includes(group.type)) result.downloads += count
+    else if (['SCRAPE_CHAPTERS', 'DOWNLOAD_MANGA', 'DOWNLOAD_TORRENT', 'DOWNLOAD_ARCHIVE'].includes(group.type)) result.downloads += count
     else if (['GENERATE_CHARACTER_IMAGE', 'DETECT_CHARACTER_SKINS'].includes(group.type)) result.art += count
   }
   return result

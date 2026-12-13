@@ -11,11 +11,11 @@ export default <Partial<Config>>{
   theme: {
     extend: {
       colors: {
-        ink: '#151714',
-        paper: '#f4efe3',
-        moss: '#496354',
+        ink: '#14131c',
+        paper: '#faf5f1',
+        moss: '#4d435f',
         rust: '#b85d3c',
-        gold: '#c9a96e'
+        gold: 'rgb(var(--gold-rgb, 255 171 137) / <alpha-value>)'
       },
       fontFamily: {
         sans: ['Inter', 'Noto Sans', 'system-ui', 'sans-serif'],

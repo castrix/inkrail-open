@@ -161,7 +161,7 @@ internal sealed class Tray : ApplicationContext
             var limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
             limits.BasicLimitInformation.LimitFlags = 0x2000; // Kill the entire owned process tree when the job closes.
             if (!SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(limits))) throw new System.ComponentModel.Win32Exception();
-            var info = new ProcessStartInfo(node, "--env-file=.env --import ./scripts/launcher/status-feed.mjs .output/server/index.mjs") {
+            var info = new ProcessStartInfo(node, "--env-file=.env scripts/start.mjs") {
                 WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true
             };

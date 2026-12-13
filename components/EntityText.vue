@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type { ReaderEntity } from '~/shared/utils/encyclopedia'
-import { entityTextSegments } from '~/shared/utils/encyclopedia'
+import type { EntityTextSegment } from '~/shared/utils/encyclopedia'
 
-const props = defineProps<{ text: string, entities: ReaderEntity[] }>()
+const props = defineProps<{ text: string, match: (text: string) => EntityTextSegment[] }>()
 const emit = defineEmits<{ select: [entity: ReaderEntity, event: MouseEvent] }>()
-const segments = computed(() => entityTextSegments(props.text, props.entities))
+const segments = computed(() => props.match(props.text))
 </script>
 
 <template>

@@ -146,7 +146,7 @@ export async function processEncyclopediaJob(jobId: string) {
       'Include only explicitly named people and places mentioned in that chapter, not generic roles, pronouns, techniques, items, or organizations. At most 60 entities per chapter.',
       'Each chapter result must use ONLY facts established by the end of that chapter. Never copy an appearance, relationship, alias, or revelation from a later chapter into an earlier result.',
       'Keep identities and translated names consistent across the batch. For entities in knownEntities return matchedEntryId and preserve the established name. For new entities use an empty matchedEntryId and the same exact Chinese canonical name across subsequent chapters, adding source aliases when established. Do not invent IDs.',
-      'originalName must be an exact Chinese name in the source. translatedName must be Indonesian or stable romanization. Shared romanization alone never proves identity; use Chinese spelling, roles, and context.',
+      'originalName must be a nonempty exact Chinese name in the source; a single-character name is valid when explicitly used as a name. translatedName must be Indonesian or stable romanization. Shared romanization alone never proves identity; use Chinese spelling, roles, and context.',
       'shortDescription is a concise cumulative identity profile in Indonesian. Carry forward established role, gender/pronouns, age, relationships, personality, and speech style; add only supported facts. Do not invent missing traits.',
       'physicalDescription for CHARACTER is a concise cumulative source-grounded profile: hair, eyes, build, height, complexion, face, apparent age, clothes, scars and distinguishing features when stated. Retain known physical traits; date temporary outfits and transformations by chapter. Never infer missing traits from names or genre. For PLACE or no physical evidence use an empty string.',
       'Descriptions must contain zero Chinese characters: use established translated names or romanization. Prefer concise profiles over repeating plot summaries.',
@@ -166,7 +166,7 @@ export async function processEncyclopediaJob(jobId: string) {
       const type = item.type === 'PLACE' ? 'PLACE' : item.type === 'CHARACTER' ? 'CHARACTER' : ''
       const originalName = item.originalName?.trim()
       const description = item.shortDescription?.trim()
-      if (!type || !originalName || originalName.length < 2 || !description) continue
+      if (!type || !originalName || !description) continue
       const matched = item.matchedEntryId ? knownEntries.find(entry => entry.id === item.matchedEntryId && entry.type === type) : undefined
       const exact = await prisma.encyclopediaEntry.findUnique({ where: { novelId_type_originalName: { novelId: chapter.novelId, type, originalName } } })
       const automatic = !matched && !exact ? knownEntries.find(entry => entry.type === type

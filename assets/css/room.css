@@ -1,0 +1,159 @@
+/* Shared controls and navigation */
+body { -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+::selection { background: #ffab8952; color: inherit; }
+:root { accent-color: var(--accent); }
+:where(button, a, summary, input, select) { touch-action: manipulation; }
+button:disabled:where(:not(.title-index *)) { opacity: .55; }
+:is(button, .btn, .book-link, .room-primary a, .room-tool-links a):active:not(:disabled) { opacity: .73; }
+.field::placeholder { color: #a29daf; opacity: 1; }
+.field { border-color: #ffffff25; }
+.btn-quiet, .icon-button { background: var(--panel-soft); border-color: var(--line); }
+.btn { font-size: .925rem; line-height: 1.3; }
+.btn svg { font-size: 1.12em; }
+.badge-muted { color: #c2bdcd; }
+.badge-warn { background: var(--accent-soft); color: var(--accent); }
+.icon-button { display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: 14px; width: 44px; height: 44px; flex: none; font-size: 20px; }
+.icon-button.applied { color: var(--accent); background: var(--accent-soft); }
+.room-header { display:flex; align-items:center; justify-content:space-between; background:#171620; border-bottom:1px solid var(--line); position:relative; z-index:41; }
+.room-brand { display:inline-flex; align-items:center; gap:9px; min-height:44px; font:600 1.52rem var(--display); letter-spacing:-.045em; }
+.room-brand .inkrail-portrait { width:40px; height:40px; flex:none; }
+.room-utilities { display:flex; align-items:center; gap:10px; }
+.room-utilities a { display:grid; place-items:center; width:44px; height:44px; font-size:21px; }
+.room-utilities label { font-size:.75rem; letter-spacing:.06em; color:var(--muted); }
+.reading-room input[role=switch] { width:44px; height:26px; border:0; padding:3px; background:#565263; }
+.reading-room input[role=switch]::before { width:20px; height:20px; box-shadow:0 2px 3px #0003; background:#fff; }
+.room-primary, .room-secondary, .room-tool-links { display:grid; }
+.room-primary :is(a,button), .room-secondary :is(a,button), .room-tool-links :is(a,button) {
+  display:flex; align-items:center; color:var(--muted); font-weight:550; gap:13px; padding:0 14px; min-height:46px; border-radius:12px; font-size:.93rem;
+}
+.room-rail .chosen, .room-tool-links .chosen { color:var(--accent); background:var(--accent-soft); }
+.room-secondary h2, .eyebrow { text-transform:uppercase; letter-spacing:.14em; font-size:.7rem; font-weight:700; }
+.room-secondary h2 { color:var(--muted); margin:26px 14px 10px; }
+.room-secondary button, .room-tool-links button { margin-top:12px; border-top:1px solid var(--line); border-radius:0; }
+.room-tool-links :is(a,button) { min-height:52px; color:var(--text); padding-inline:8px; }
+.room-tool-links a > svg:last-child { color:var(--muted); width:16px; height:16px; }
+.shelf-title { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:1.25rem; }
+.room-framed h1, .dialog-heading h2 { font-family:var(--display); letter-spacing:-.035em; text-wrap:balance; line-height:1.1; overflow-wrap:anywhere; }
+.shelf-title h1 { font-size:clamp(2.1rem,4vw,3.35rem); }
+.shelf-title .btn { flex:none; }
+.room-framed main > div.mx-auto:where(:not(.title-index)) { padding-block:clamp(1.25rem,3vw,2.8rem) 2rem; }
+.room-framed main, .room-framed main :where(section,article,form,fieldset) { min-width:0; }
+.room-framed main :where(h2,h3,p,summary,button) { overflow-wrap:anywhere; }
+.room-framed :is(.text-\[9px\],.text-\[10px\],.text-\[11px\]) { font-size:.75rem; line-height:1.4; }
+.room-framed :is(.text-white\/45,.text-white\/40) { color:var(--muted); }
+.room-framed summary:not(.btn) { line-height:1.4; padding-block:.7rem; }
+.room-framed main details > summary { cursor:pointer; }
+.room-framed .surface .field { background:var(--bg); }
+:is(.app-dialog, .room-framed .catalog-dialog) { background:var(--panel); color:var(--text); overscroll-behavior:contain; border:1px solid #ffffff24; box-shadow:0 18px 80px #0007; margin:auto; }
+.dialog-heading { align-items:center; }
+.dialog-heading button { border-radius:50%; padding:0; font-size:1.25rem; }
+.dialog-heading h2 { font-size:1.65rem; }
+html:has(dialog[open]), .room-framed:has(dialog[open]) > main { overflow:hidden; }
+.search-box { position:relative; display:flex; align-items:center; min-width:0; flex:1; }
+.search-box svg { position:absolute; left:14px; font-size:20px; color:var(--muted); pointer-events:none; }
+.search-box .field { padding-left:42px; border-radius:14px; min-height:44px; height:44px; }
+@media (hover:hover) {
+  .room-rail :is(a,button):hover, .room-tool-links a:hover, .icon-button:hover, .room-utilities a:hover { background:var(--panel-soft); color:var(--accent); }
+}
+@media(min-width:960px) {
+  .room-framed { --rail:222px; padding-left:var(--rail); }
+  .room-header { position:sticky; top:0; height:68px; margin-left:calc(-1 * var(--rail)); padding:0 28px; }
+  .room-rail { position:fixed; inset:68px auto 0 0; width:var(--rail); z-index:40; background:#171620; border-right:1px solid var(--line); overflow:auto; padding:24px 14px; }
+  .room-rail :is(a,button) { gap:9px; padding-inline:8px; font-size:.875rem; }
+  .room-primary { gap:4px; }
+  .room-primary .room-tools-trigger { display:none; }
+  .room-framed > main { padding-inline:clamp(12px,2vw,32px); }
+  html:has(.room-framed) { scroll-padding-top:80px; }
+}
+@media(max-width:959px) {
+  .room-secondary { display:none; }
+  .room-framed > .room-header { padding-inline:16px; min-height:calc(54px + env(safe-area-inset-top,0px)); }
+  .room-primary {
+    grid-template-columns:repeat(5,minmax(0,1fr)); background:#191822; border-top:1px solid var(--line);
+    padding:4px 4px max(5px,env(safe-area-inset-bottom,0px));
+  }
+  .room-primary :is(a,button) { flex-direction:column; justify-content:center; gap:3px; min-height:53px; font-size:clamp(.625rem,2.85vw,.78rem); padding:0; }
+  .room-primary .chosen { background:transparent; }
+  .room-framed main > div.mx-auto:where(:not(.title-index)) { padding:16px 16px calc(1.5rem + env(safe-area-inset-bottom,0px)); }
+  .room-framed main > div.catalog { padding-top:4px; }
+  .room-framed h1 { font-size:clamp(1.9rem,8.3vw,2.4rem); }
+  .room-framed .btn { padding:.55rem .8rem; font-size:.875rem; }
+  .room-framed .field { min-height:44px; padding-block:.5rem; }
+  .room-framed :is(input:not([type=checkbox],[type=radio]),textarea,select) { font-size:16px; }
+  .shelf-title { margin-bottom:1rem; }
+  .room-framed .text-xs { font-size:.8125rem; }
+}
+@media(max-width:639px) {
+  :is(.app-dialog,.room-framed .catalog-dialog) {
+    width:100%; max-width:none; margin:auto 0 0; border-radius:24px 24px 0 0; max-height:calc(100dvh - env(safe-area-inset-top,0px) - 1rem);
+    padding-bottom:env(safe-area-inset-bottom,0px);
+  }
+  .dialog-heading { position:sticky; top:0; background:var(--panel); z-index:1; margin:-20px -20px 12px; padding:14px 20px 10px; border-bottom:1px solid var(--line); }
+  .room-framed main .surface:is(.p-6,.p-8) { padding:1rem; }
+}
+@media(max-width:359px) {
+  .room-framed main > div.mx-auto:where(:not(.title-index)), .room-framed > .room-header { padding-inline:12px; }
+  .room-brand { font-size:1.3rem; }
+  .room-utilities { gap:3px; }
+}
+@media(min-width:640px) and (max-height:500px) and (max-width:959px) {
+  .room-primary :is(a,button) { min-height:44px; flex-direction:row; gap:6px; }
+}
+@media(max-height:500px) and (max-width:959px) {
+  .room-primary { padding-top:0; }
+  .room-framed > .room-header { min-height:44px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .app-dialog[open], .catalog-dialog[open] { animation:reveal-sheet .22s cubic-bezier(.2,.8,.2,1); }
+  @keyframes reveal-sheet { from { opacity:0; transform:translateY(14px); } }
+}
+@media(forced-colors:active) {
+  .reading-room input[role=switch] { border:2px solid ButtonText; background:Canvas; padding:1px; }
+  .reading-room input[role=switch]:checked { background:Highlight; }
+  .room-rail .chosen { outline:2px solid Highlight; }
+}
+
+/* Let touch controls clear the sensor housing in landscape, too. */
+.reader-surface > :is(header,footer) {
+  padding-inline:max(12px,env(safe-area-inset-left,0px)) max(12px,env(safe-area-inset-right,0px));
+}
+.comic-reader footer { max-height:74dvh; overflow-y:auto; }
+.comic-reader footer :is(input,select) { font-size:16px; }
+.comic-reader footer input[type="range"] { min-width:60px; }
+.comic-reader footer button { font-size:.8rem; }
+.comic-reader header > a { min-width:44px; }
+@media(max-width:639px) {
+  .comic-reader footer > div:first-of-type { justify-content:center; }
+  .comic-reader footer > p { text-align:center; font-size:.75rem; }
+  .comic-reader footer #manga-reading-direction { width:112px; }
+  .comic-reader footer button { padding-inline:6px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  /* Do not interpolate between sidebar and tab-bar geometry on rotation. */
+  .room-framed, .room-rail, .room-rail * { transition-property:none; }
+  .source-manga-card:hover, .source-manga-card:focus-within, .group:hover .group-hover\:scale-\[1\.035\] { transform:none; }
+}
+
+/* A native top-layer dialog uses the full layout viewport, outside the shell grid.
+   Keep its controls above the same status-bar gap as the standalone tab bar. */
+@media(max-width:639px) {
+  .room-framed :is(.app-dialog,.catalog-dialog) {
+    --available:min(100dvh,var(--visible-height,100dvh),calc(var(--device-height,100dvh) - var(--status-bar-gap,0px)));
+    max-height:calc(var(--available) - env(safe-area-inset-top,0px) - 16px);
+    margin-bottom:calc(100dvh - var(--available));
+  }
+  .room-framed[data-ios-home] :is(.app-dialog,.catalog-dialog) { padding-bottom:max(24px,env(safe-area-inset-bottom,0px)); }
+}
+.room-framed .app-dialog :is(.field,select), .chapter-page select {
+  appearance:none;
+}
+.room-framed .app-dialog select, .chapter-page select {
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position:calc(100% - 18px) center,calc(100% - 12px) center;
+  background-size:6px 6px;
+  background-repeat:no-repeat;
+  padding-right:34px;
+}
+.chapter-page .reader-dock select { padding-right:29px; }
+.chapter-page > header, .chapter-page > header .border, .chapter-page .reader-dock { border-color:color-mix(in srgb,currentColor 15%,transparent); }
+.room-framed .meter h1 { font-size:clamp(1.6rem,6.5vw,2.4rem); }

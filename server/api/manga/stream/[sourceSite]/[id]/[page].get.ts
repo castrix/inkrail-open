@@ -1,6 +1,10 @@
+import { baiduSettings } from '~/server/services/baidu-sync'
+import { redirectToBaidu, sourceCdnUrl } from '~/server/services/baidu-cdn'
 import { z } from 'zod'
 import { mangaStreamPage } from '~/server/services/manga-stream'
+import { cachedCoverImage } from '~/server/services/source-cover-images'
 import { sourceAsset } from '~/server/services/extensions'
+import { imageContentType } from '~/server/utils/image-format'
 
 export default defineEventHandler(async (event) => {
   const route = z.object({
@@ -10,14 +14,27 @@ export default defineEventHandler(async (event) => {
   const thumbnail = ['1', 'true'].includes(String(getQuery(event).thumbnail || ''))
   let imageUrl = thumbnail ? page.thumbnailUrl : page.sourceUrl
   const headers = { referer: metadata.sourceUrl, accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }
-  let binary: Buffer
-  try { binary = await sourceAsset(route.sourceSite, imageUrl, headers.referer) } catch (error) {
-    if (!thumbnail) throw error
-    imageUrl = page.sourceUrl
-    binary = await sourceAsset(route.sourceSite, imageUrl, headers.referer)
+  if ((await baiduSettings()).cdn) {
+    const link = await sourceCdnUrl(JSON.stringify([route, thumbnail]), imageUrl, async () => {
+      try { return await sourceAsset(route.sourceSite, imageUrl, headers.referer) }
+      catch (error) { if (!thumbnail) throw error; return sourceAsset(route.sourceSite, page.sourceUrl, headers.referer) }
+    })
+    return redirectToBaidu(event, link)
   }
-  const extension = imageUrl.match(/\.(png|webp|avif|gif|jpe?g)(?:\?|$)/i)?.[1]?.toLowerCase()
-  setHeader(event, 'content-type', extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : extension === 'avif' ? 'image/avif' : extension === 'gif' ? 'image/gif' : 'image/jpeg')
+  async function loadImage() {
+    let binary: Buffer
+    try { binary = await sourceAsset(route.sourceSite, imageUrl, headers.referer) }
+    catch (error) {
+      if (!thumbnail || imageUrl === page.sourceUrl) throw error
+      imageUrl = page.sourceUrl
+      binary = await sourceAsset(route.sourceSite, imageUrl, headers.referer)
+    }
+    return { binary, contentType: imageContentType(binary, imageUrl) }
+  }
+  const { binary, contentType } = thumbnail
+    ? await cachedCoverImage(JSON.stringify([route.sourceSite, route.id, imageUrl, headers.referer]), loadImage)
+    : await loadImage()
+  setHeader(event, 'content-type', contentType)
   setHeader(event, 'cache-control', 'private, max-age=3600')
   return binary
 })

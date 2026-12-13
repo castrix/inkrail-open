@@ -63,9 +63,19 @@ describe('persistent Codex worker', () => {
     expect(JSON.parse((await run(value, 'next')).text).prompt).toBe('next')
   })
   it('bounds unresponsive RPCs and recovers', async () => {
-    const value = client({ requestTimeoutMs: 300 })
-    await expect(run(value, 'hang-rpc')).rejects.toThrow('timed out')
+    // Process startup can take more than 300 ms under parallel Windows test load.
+    const value = client({ requestTimeoutMs: 1200 })
+    await expect(run(value, 'hang-rpc')).rejects.toThrow('timed out: turn/start')
     expect(JSON.parse((await run(value, 'next')).text).prompt).toBe('next')
+  })
+  it('retries an idle translation once and releases the worker after a second stall', async () => {
+    const value = client()
+    const retry = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(run(value, 'wait', { idleTimeoutMs: 100 })).rejects.toThrow('stopped producing output')
+      expect(retry).toHaveBeenCalledTimes(1)
+      expect(JSON.parse((await run(value, 'next')).text).prompt).toBe('next')
+    } finally { retry.mockRestore() }
   })
   it('bounds stalled turns and preserves image input and sandbox mode', async () => {
     const value = client({ turnTimeoutMs: 200 })

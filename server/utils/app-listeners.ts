@@ -22,13 +22,6 @@ export function parseListeningPorts(output: string): AppListener[] {
 }
 
 export function identifyWebApp(port: number, title = '', server = '') {
-  const clue = `${title} ${server}`.toLowerCase()
-  if (port === 32400 || clue.includes('plex')) return { name: 'Plex', description: 'Media server', icon: 'P', known: true }
-  if (clue.includes('qbittorrent')) return { name: 'qBittorrent', description: 'Torrent Web UI', icon: 'qB', known: true }
-  if (port === 8096 || clue.includes('jellyfin')) return { name: 'Jellyfin', description: 'Media server', icon: 'J', known: true }
-  if (port === 8989 || clue.includes('sonarr')) return { name: 'Sonarr', description: 'Series manager', icon: 'S', known: true }
-  if (port === 7878 || clue.includes('radarr')) return { name: 'Radarr', description: 'Movie manager', icon: 'R', known: true }
-  if (port === 9696 || clue.includes('prowlarr')) return { name: 'Prowlarr', description: 'Indexer manager', icon: 'Pr', known: true }
-  if (port === 4000 || clue.includes('inkrail')) return { name: 'Inkrail', description: 'Private reading room', icon: 'I', known: true }
-  return { name: title.trim() || `Web service on ${port}`, description: server.trim() || 'Local web application', icon: String(port).slice(0, 2), known: false }
+  const name = title.trim().slice(0, 90)
+  return { name: name || `Web service on ${port}`, description: server.trim().slice(0, 100) || 'Local web application', icon: name ? name[0].toUpperCase() : String(port).slice(0, 2), known: false }
 }

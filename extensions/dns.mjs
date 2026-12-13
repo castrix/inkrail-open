@@ -42,30 +42,78 @@ async function resolveHost(state, host) {
   }
   throw lastError instanceof Error ? lastError : new Error(`Inkrail DNS could not resolve ${host}`);
 }
-function openSocket(addresses, port) {
-  return new Promise((resolve, reject) => {
-    let cursor = 0;
-    let lastError;
-    const attempt = () => {
-      const address = addresses[cursor++];
-      if (!address) return reject(lastError || new Error("No resolved address accepted the connection"));
-      const socket = connect({ host: address, port });
-      socket.setTimeout(15e3);
-      socket.once("connect", () => {
-        socket.setTimeout(0);
-        resolve(socket);
-      });
-      socket.once("timeout", () => socket.destroy(new Error(`Connection to ${address}:${port} timed out`)));
-      socket.once("error", (error) => {
-        lastError = error;
-        attempt();
-      });
-    };
-    attempt();
-  });
+function openTunnel(addresses, port, client, head) {
+  let cursor = 0;
+  let upstream;
+  let settled = false;
+  let connecting = false;
+  let buffered = head.length ? [head] : [];
+  const bufferedLength = () => buffered.reduce((total, chunk) => total + chunk.length, 0);
+  const closeUpstream = () => {
+    upstream?.removeAllListeners();
+    upstream?.destroy();
+    upstream = undefined;
+  };
+  const fail = () => {
+    closeUpstream();
+    client.destroy(new Error("No resolved address completed the initial connection"));
+  };
+  const attempt = () => {
+    if (settled || connecting || client.destroyed || !bufferedLength()) return;
+    const address = addresses[cursor++];
+    if (!address) return fail();
+    connecting = true;
+    const socket = connect({ host: address, port });
+    upstream = socket;
+    socket.setTimeout(15e3);
+    socket.once("connect", () => {
+      connecting = false;
+      socket.write(Buffer.concat(buffered));
+    });
+    socket.once("timeout", () => socket.destroy(new Error(`Connection to ${address}:${port} timed out`)));
+    socket.once("error", () => {
+      if (settled || upstream !== socket) return;
+      connecting = false;
+      closeUpstream();
+      attempt();
+    });
+    socket.once("close", () => {
+      if (settled || upstream !== socket) return;
+      connecting = false;
+      closeUpstream();
+      attempt();
+    });
+    socket.once("data", (chunk) => {
+      if (settled || upstream !== socket) return;
+      settled = true;
+      socket.setTimeout(0);
+      client.off("data", onClientData);
+      buffered = [];
+      client.write(chunk);
+      socket.on("error", () => client.destroy());
+      client.on("close", () => socket.destroy());
+      socket.pipe(client);
+      client.pipe(socket);
+    });
+  };
+  const onClientData = (chunk) => {
+    if (settled) return;
+    buffered.push(chunk);
+    // Keep the replay buffer bounded while waiting for the server's first byte.
+    if (bufferedLength() > 1024 * 1024) return fail();
+    if (upstream && !connecting && !upstream.destroyed) upstream.write(chunk);
+    else attempt();
+  };
+  client.on("data", onClientData);
+  client.once("close", closeUpstream);
+  attempt();
 }
 async function startProxy() {
   const resolverServers = configuredServers();
+  const configuredPort = Number(process.env.SCRAPER_DNS_PORT || 15353);
+  if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65535) {
+    throw new Error("SCRAPER_DNS_PORT must be an integer between 1 and 65535.");
+  }
   const cache = /* @__PURE__ */ new Map();
   const server = createServer((_request, response) => {
     response.writeHead(501, { "content-type": "text/plain" });
@@ -75,13 +123,9 @@ async function startProxy() {
   server.on("connect", (request, client, head) => {
     client.on("error", () => void 0);
     const target = authority(request.url || "");
-    void resolveHost(state, target.host).then((addresses) => openSocket(addresses, target.port)).then((upstream) => {
-      upstream.on("error", () => client.destroy());
-      client.on("close", () => upstream.destroy());
+    void resolveHost(state, target.host).then((addresses) => {
       client.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: Inkrail\r\n\r\n");
-      if (head.length) upstream.write(head);
-      upstream.pipe(client);
-      client.pipe(upstream);
+      openTunnel(addresses, target.port, client, head);
     }).catch((error) => {
       client.end(`HTTP/1.1 502 Bad Gateway\r
 Content-Type: text/plain\r
@@ -92,7 +136,7 @@ ${error instanceof Error ? error.message : String(error)}`);
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
+    server.listen(configuredPort, "127.0.0.1", () => resolve());
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Inkrail DNS proxy did not receive a TCP port");

@@ -1,2 +1,3 @@
 import { sourceList } from '~/server/services/extensions'
-export default defineEventHandler(() => sourceList())
+import { archiveSource } from '../../services/source-origin'
+export default defineEventHandler(async () => [...await sourceList(), archiveSource])

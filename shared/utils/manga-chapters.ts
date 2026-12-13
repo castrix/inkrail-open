@@ -1,3 +1,4 @@
+import { extensionReference } from './tachiyomi'
 import { z } from 'zod'
 const chapterSchema = z.object({
   sourceChapterId: z.string().min(1).max(500), titleOriginal: z.string().min(1).max(1000),
@@ -18,4 +19,16 @@ export function parseMangaChapters(raw: unknown, pages: Array<{ sourcePageId: st
   }
   if (chapters.length && usedPages.size !== knownPages.size) throw new Error('Incomplete manga chapter directory')
   return chapters.sort((a, b) => a.position - b.position)
+}
+
+// Only the trusted bridge can supply a chapter without an up-front page list.
+// Native source manifests still require complete, unique page references.
+export function parseDeferredChapters(raw: unknown) {
+  const chapters = z.array(chapterSchema.extend({
+    sourceChapterId: z.string().regex(extensionReference), sourcePageIds: z.array(z.string()).length(0)
+  })).parse(raw)
+  const ids = new Set(chapters.map(c => c.sourceChapterId))
+  const positions = new Set(chapters.map(c => c.position))
+  if (ids.size !== chapters.length || positions.size !== chapters.length) throw new Error('Duplicate deferred chapter')
+  return chapters.sort((a,b) => a.position - b.position)
 }

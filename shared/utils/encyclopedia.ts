@@ -28,12 +28,21 @@ function isBoundary(text: string, start: number, length: number, alias: string) 
   return (!before || !asciiWord.test(before)) && (!after || !asciiWord.test(after))
 }
 
-export function entityTextSegments(text: string, entities: ReaderEntity[]): EntityTextSegment[] {
-  const candidates = entities.flatMap(entity => {
-    const names = [entity.originalName, entity.translatedName, ...(entity.aliases || [])]
-    return [...new Set(names.map(name => name?.trim()).filter((name): name is string => Boolean(name && name.length >= 2)))]
-      .map(name => ({ name, folded: name.toLocaleLowerCase(), entity }))
-  }).sort((left, right) => Number(Boolean(right.entity.mentionedHere)) - Number(Boolean(left.entity.mentionedHere)) || right.name.length - left.name.length)
+type EntityNames = Pick<ReaderEntity, 'originalName' | 'translatedName' | 'aliases'>
+
+export function entityNames(entity: EntityNames) {
+  const names = [entity.originalName, entity.translatedName, ...(entity.aliases || [])]
+  return [...new Set(names.map(name => name?.trim()).filter((name): name is string => Boolean(name && name.length >= 2)))]
+}
+
+export function prepareEntityMatcher(entities: ReaderEntity[]) {
+  const candidates = entities.flatMap(entity => entityNames(entity)
+    .map(name => ({ name, folded: name.toLocaleLowerCase(), entity })))
+    .sort((left, right) => Number(Boolean(right.entity.mentionedHere)) - Number(Boolean(left.entity.mentionedHere)) || right.name.length - left.name.length)
+  return (text: string): EntityTextSegment[] => matchText(text, candidates)
+}
+
+function matchText(text: string, candidates: { name: string, folded: string, entity: ReaderEntity }[]): EntityTextSegment[] {
   if (!candidates.length || !text) return [{ text }]
 
   const foldedText = text.toLocaleLowerCase()
@@ -56,4 +65,8 @@ export function entityTextSegments(text: string, entities: ReaderEntity[]): Enti
     cursor = match.index + match.name.length
   }
   return result.length ? result : [{ text }]
+}
+
+export function entityTextSegments(text: string, entities: ReaderEntity[]) {
+  return prepareEntityMatcher(entities)(text)
 }

@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, open } from 'node:fs/promises'
 import { resolve, dirname } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
+import { checkDatabase } from './database-check.mjs'
 await mkdir('data/database', { recursive: true })
 let exists = false
 try { await readFile('.env'); exists = true } catch (e) { if (e.code !== 'ENOENT') throw e }
@@ -14,9 +15,12 @@ if (!exists) {
 process.loadEnvFile('.env')
 const configured = process.env.DATABASE_URL || 'file:../data/database/inkrail.db'
 if (!configured.startsWith('file:')) throw new Error('Inkrail requires a SQLite file URL')
-const databasePath = resolve('prisma', configured.slice(5))
+const [file, ...params] = configured.slice(5).split('?')
+const databasePath = resolve('prisma', file)
+checkDatabase(databasePath)
 await mkdir(dirname(databasePath), { recursive: true })
 await (await open(databasePath, 'a')).close()
-const result = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'db', 'push'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, DATABASE_URL: `file:${databasePath.replaceAll('\\', '/')}` } })
+const databaseUrl = `file:${databasePath.replaceAll('\\', '/')}${params.length ? '?' + params.join('?') : ''}`
+const result = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'db', 'push'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, DATABASE_URL: databaseUrl } })
 if (result.error) throw result.error
 process.exitCode = result.status ?? 1

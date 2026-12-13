@@ -23,11 +23,10 @@ async function unlock() {
 </script>
 
 <template>
-  <div class="relative grid min-h-screen place-items-center overflow-hidden px-5">
-    <div class="absolute inset-0 bg-[radial-gradient(circle_at_25%_15%,rgba(73,99,84,.35),transparent_38%),radial-gradient(circle_at_80%_80%,rgba(184,93,60,.15),transparent_35%)]" />
-    <form class="surface relative w-full max-w-md rounded-3xl p-8" @submit.prevent="unlock">
+  <div class="unlock-page relative grid min-h-screen place-items-center px-5">
+    <form class="surface relative w-full max-w-md rounded-3xl p-6 sm:p-8" @submit.prevent="unlock">
       <div class="mb-9 flex items-center gap-4">
-        <span class="grid h-12 w-12 place-items-center rounded-2xl bg-gold font-serif text-2xl font-semibold text-ink">I</span>
+        <img src="/icon.svg?v=ink2" alt="" width="46" height="46" />
         <div>
           <h1 class="font-serif text-2xl font-semibold">Unlock Inkrail</h1>
           <p class="mt-1 text-sm text-muted">Your personal novel and manga library.</p>
@@ -39,6 +38,7 @@ async function unlock() {
       <p role="alert" v-if="error" class="mt-3 text-sm text-[#efa58b]">{{ error }}</p>
       <button class="btn btn-primary mt-6 w-full" :disabled="loading">{{ loading ? 'Unlocking…' : 'Enter library' }}</button>
       <p class="mt-6 text-center text-xs leading-5 text-muted">Forgot the owner password? On the host computer, open the Inkrail tray menu → Settings to update the password, then restart. You can also update OWNER_PASSWORD in your private .env file.</p>
+      <NuxtLink class="mt-3 flex min-h-11 items-center justify-center gap-2 text-sm text-gold" to="/docs"><ActionIcon name="book" /> Help &amp; docs</NuxtLink>
     </form>
   </div>
 </template>

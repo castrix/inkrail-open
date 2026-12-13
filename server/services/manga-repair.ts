@@ -3,6 +3,7 @@ const pending = new Map<string, Promise<void>>()
 const retryAt = new Map<string, number>()
 
 export function repairMangaMetadata(novel: Novel): Promise<void> | undefined {
+  if (novel.sourceSite === 'archive') return
   if (pending.has(novel.id)) return pending.get(novel.id)
   if ((retryAt.get(novel.id) || 0) > Date.now()) return
   if (novel.coverPath && novel.tagsJson && novel.sourceLanguage !== 'unknown') return

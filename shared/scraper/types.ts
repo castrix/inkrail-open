@@ -62,6 +62,7 @@ export interface MangaChapterReference {
 
 export interface MangaMetadata extends NovelMetadata {
   mangaChapters?: MangaChapterReference[]
+  deferredChapters?: boolean
   sourceSite: string
   publisher: string | null
   pages: MangaPageReference[]

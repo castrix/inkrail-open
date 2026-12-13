@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "Inkrail",
+  "short_name": "Inkrail",
+  "start_url": "/library",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#121119",
+  "theme_color": "#171620",
+  "icons": [
+    { "src": "/apple-touch-icon.png?v=ink2", "sizes": "180x180", "type": "image/png" },
+    { "src": "/icon.svg?v=ink2", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

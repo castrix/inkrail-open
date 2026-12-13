@@ -1,3 +1,5 @@
+import { baiduSettings } from '~/server/services/baidu-sync'
+import { redirectToBaidu, storedCdnUrl } from '~/server/services/baidu-cdn'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import prisma from '~/server/lib/prisma'
@@ -16,6 +18,7 @@ export default defineEventHandler(async (event) => {
     ? (original ? skin.fullBodyPath : skin.fullBodyOptimizedPath || skin.fullBodyPath)
     : (original ? skin.imagePath : skin.optimizedPath || skin.imagePath)
   if (!path) throw createError({ statusCode: 404, statusMessage: 'Full-body image not found' })
+  if ((await baiduSettings()).cdn) return redirectToBaidu(event, await storedCdnUrl(path, false))
   try {
     const image = await readFile(path)
     setHeader(event, 'content-type', contentTypes[extname(path).toLowerCase()] || 'application/octet-stream')

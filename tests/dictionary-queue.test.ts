@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const db = vi.hoisted(() => ({
   chapter: { findMany: vi.fn() }, scrapeJob: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), create: vi.fn() },
-  encyclopediaScan: { upsert: vi.fn() }, $transaction: vi.fn()
+  $queryRaw: vi.fn(), encyclopediaScan: { upsert: vi.fn() }, $transaction: vi.fn()
 }))
 vi.mock('../server/lib/prisma', () => ({ default: db }))
 import { dictionaryScanCurrent, ensureNovelDictionaryReady, nextDictionaryReadyJob, queueEncyclopediaScans } from '../server/services/dictionary-queue'
@@ -9,6 +9,7 @@ import { dictionaryScanCurrent, ensureNovelDictionaryReady, nextDictionaryReadyJ
 const chapter = (status: string | null = null, sourceHash = 'source') => ({ id: 'chapter-10', sourceHash: 'source', encyclopediaScan: status ? { status, sourceHash, identityVersion: 2 } : null })
 beforeEach(() => {
   vi.resetAllMocks()
+  db.$queryRaw.mockResolvedValue([])
   db.chapter.findMany.mockResolvedValue([])
   db.scrapeJob.findFirst.mockResolvedValue(null)
   db.scrapeJob.findMany.mockResolvedValue([])
@@ -64,6 +65,18 @@ describe('dictionary prerequisites', () => {
     expect(await ensureNovelDictionaryReady('novel')).toBe(true)
     db.scrapeJob.count.mockResolvedValue(1)
     expect(await ensureNovelDictionaryReady('novel')).toBe(false)
+  })
+  it('claims the earliest pending dictionary chapter even when it was enqueued later', async () => {
+    db.scrapeJob.findFirst.mockResolvedValue({ id: 'later', novelId: 'novel', type: 'EXTRACT_ENTITIES', payload: 'chapter-86' })
+    db.$queryRaw.mockResolvedValue([{ id: 'earlier' }])
+    expect((await nextDictionaryReadyJob({}))?.id).toBe('earlier')
+  })
+  it('can translate a ready sibling while the first candidate waits for its scan', async () => {
+    db.chapter.findMany.mockResolvedValue([chapter('RUNNING')])
+    db.scrapeJob.findFirst.mockResolvedValueOnce({ id: 'waiting', novelId: 'novel', type: 'TRANSLATE_CHAPTER', payload: 'chapter-86' })
+      .mockResolvedValueOnce({ id: 'scan-in-progress' }).mockResolvedValueOnce({ id: 'ready' })
+    db.$queryRaw.mockResolvedValue([{ id: 'ready' }])
+    expect((await nextDictionaryReadyJob({}))?.id).toBe('ready')
   })
   it('does not let a prioritized translation overtake its dictionary or starve another novel', async () => {
     db.chapter.findMany.mockResolvedValue([chapter('FAILED')])

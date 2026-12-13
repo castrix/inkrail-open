@@ -3,6 +3,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { promisify } from 'node:util'
 import { identifyWebApp, parseListeningPorts, type AppListener } from '~/server/utils/app-listeners'
+import { mergeManagedApps } from '~/server/services/managed-apps'
 
 const execFileAsync = promisify(execFile)
 const state = globalThis as unknown as { inkrailAppScan?: { expiresAt: number, value: Promise<Awaited<ReturnType<typeof scan>>> } }
@@ -94,10 +95,9 @@ async function scan() {
     const result = secure || plain
     if (!result) return null
     const identity = identifyWebApp(listener.port, result.title, result.server)
-    const path = identity.name === 'Plex' && result.path === '/' ? '/web/index.html' : result.path
-    return { ...listener, ...result, path, ...identity, scope: scope(listener) }
+    return { port: listener.port, addresses: listener.addresses, ...result, ...identity, scope: scope(listener) }
   })).filter((app): app is NonNullable<typeof app> => Boolean(app))
-  return { scannedAt: new Date().toISOString(), durationMs: Math.round(performance.now() - started), listeners: listeners.length, apps }
+  return { scannedAt: new Date().toISOString(), durationMs: Math.round(performance.now() - started), listeners: listeners.length, apps: mergeManagedApps(apps) }
 }
 
 export async function discoverWebApps(force = false) {

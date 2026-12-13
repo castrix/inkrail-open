@@ -1,11 +1,35 @@
 <script setup lang="ts">
-import type { ReaderEntity } from '~/shared/utils/encyclopedia'
+import type { RouteLocationNormalized } from 'vue-router'
+import { markdownParagraphs } from '~/shared/utils/chapter-markdown'
+import { prepareEntityMatcher, type ReaderEntity } from '~/shared/utils/encyclopedia'
 
 const route = useRoute()
 const chapterId = computed(() => String(route.params.chapter))
-const { data: features } = await useFetch('/api/features')
-const { data, error, pending, refresh } = await useFetch(() => `/api/chapters/${chapterId.value}`)
+const { data: features } = await useLazyFetch('/api/features')
+const { data: delivery } = await useLazyFetch('/api/downloads/baidu')
+const { data, error, refresh } = await useLazyFetch(() => `/api/chapters/${chapterId.value}`, {
+  query: { reader: 1 },
+  deep: false,
+  server: delivery.value?.cdn === false,
+  async transform(chapter) {
+    if (import.meta.client && (chapter.sourceUrl || chapter.translationUrl)) {
+      const load = async (url: string) => {
+        const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' })
+        if (!response.ok) throw new Error('Baidu could not deliver the chapter text')
+        return markdownParagraphs(await response.text())
+      }
+      const [source, translation] = await Promise.all([
+        chapter.sourceUrl ? load(chapter.sourceUrl) : chapter.source,
+        chapter.translationUrl ? load(chapter.translationUrl) : chapter.translation
+      ])
+      return { ...chapter, source, translation }
+    }
+    return chapter
+  }
+})
+const matchEntities = computed(() => prepareEntityMatcher(data.value?.entities || []))
 useHead({ title: () => data.value ? `${data.value.translation.title || data.value.source.title} — ${data.value.chapter.novel.titleOriginal} — Inkrail` : 'Chapter — Inkrail' })
+let chooseDefaultMode = false
 const mode = ref<'translation' | 'source' | 'parallel'>('translation')
 const theme = ref<'dark' | 'sepia' | 'light'>('dark')
 const fontSize = ref(20)
@@ -13,6 +37,10 @@ const contentWidth = ref(760)
 const translationBusy = ref(false)
 const translationNotice = ref('')
 const readerChromeVisible = ref(true)
+const chapterPercent = ref(0)
+function translationLabel(code: string) {
+  return ({ id: 'Indonesian', en: 'English', zh: 'Chinese' } as Record<string, string>)[code?.toLowerCase()] || code || 'Translation'
+}
 const archiveBusy = ref(false)
 const archiveError = ref('')
 const dictionaryBusy = ref(false)
@@ -34,78 +62,100 @@ function markScrollIntent(event: Event) {
   if (event instanceof KeyboardEvent && !['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) return
   userScrolled = true
 }
-let pendingRestorePosition: number | null = null
-onBeforeRouteLeave(() => { saveDevicePosition(); userScrolled = false; clearTimeout(localSaveTimer); clearTimeout(saveTimer) })
+type ReaderPosition = { position: number, paragraph?: number, offset?: number }
+let openingPosition: ReaderPosition | null = null
+let restoreVersion = 0
+let pendingRestorePosition: ReaderPosition | null = null
+
+function finishPositionSession() {
+  saveDevicePosition()
+  clearTimeout(localSaveTimer)
+  clearTimeout(saveTimer)
+  chapterPercent.value = 0
+  restoreVersion++
+  restoringScroll = false
+  userScrolled = false
+}
+onBeforeRouteLeave(finishPositionSession)
+onBeforeRouteUpdate((to: RouteLocationNormalized, from: RouteLocationNormalized) => { if (to.params.chapter !== from.params.chapter) finishPositionSession() })
 
 function scrollPosition() {
   const maximum = document.documentElement.scrollHeight - window.innerHeight
   return maximum > 0 ? Math.max(0, Math.min(1, window.scrollY / maximum)) : 0
 }
 
-function localPositionKey(chapter = data.value?.chapter.id) {
-  return chapter && data.value ? `inkrail-reader-position:${data.value.chapter.novelId}:${chapter}` : ''
+function localPositionKey() {
+  const chapter = data.value?.chapter
+  return chapter ? `inkrail-reader-position:${chapter.novelId}:${chapter.id}` : ''
+}
+
+function capturePosition(): ReaderPosition {
+  const position = scrollPosition()
+  const nodes = document.querySelectorAll<HTMLElement>('[data-reader-paragraph]')
+  // Use a line below the header as the reference across viewport and font sizes.
+  const line = window.innerHeight * 0.25
+  if (!nodes.length || position === 0 || position === 1 || nodes[0]!.getBoundingClientRect().top > line ||
+      nodes[nodes.length - 1]!.getBoundingClientRect().bottom < line) return { position }
+  let first = 0, last = nodes.length - 1
+  while (first < last) {
+    const mid = Math.floor((first + last) / 2)
+    if (nodes[mid]!.getBoundingClientRect().bottom < line) first = mid + 1
+    else last = mid
+  }
+  const rect = nodes[first]!.getBoundingClientRect()
+  return { position, paragraph: first, offset: (line - rect.top) / Math.max(1, rect.height) }
 }
 
 function saveDevicePosition() {
   const key = localPositionKey()
-  if (!key || !userScrolled || restoringScroll) return
-  try { localStorage.setItem(key, JSON.stringify({ position: scrollPosition(), updatedAt: new Date().toISOString() })) } catch { return }
+  if (!key || !userScrolled || restoringScroll || !data.value?.source.paragraphs.length) return
+  const saved = capturePosition()
+  try { localStorage.setItem(key, JSON.stringify({ ...saved, updatedAt: new Date().toISOString() })) } catch { return }
+  openingPosition ??= saved
   hasSavedDevicePosition.value = true
 }
 
-async function applyScrollPosition(position: number) {
-  if (!data.value?.source.paragraphs.length) {
-    pendingRestorePosition = position
-    return
-  }
+async function applyScrollPosition(saved: ReaderPosition) {
+  pendingRestorePosition = saved
+  if (!data.value?.source.paragraphs.length) return
+  const version = ++restoreVersion
   pendingRestorePosition = null
   restoringScroll = true
   await nextTick()
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    const maximum = document.documentElement.scrollHeight - window.innerHeight
-    window.scrollTo({ top: Math.max(0, position * maximum), behavior: 'auto' })
-    setTimeout(() => { restoringScroll = false; saveDevicePosition() }, 80)
-  }))
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  if (version !== restoreVersion) return
+  const node = Number.isInteger(saved.paragraph) ? document.querySelector<HTMLElement>(`[data-reader-paragraph="${saved.paragraph}"]`) : null
+  const rect = node?.getBoundingClientRect()
+  const top = rect && typeof saved.offset === 'number' && Number.isFinite(saved.offset)
+    ? window.scrollY + rect.top + Math.max(1, Math.min(rect.height - 1, rect.height * saved.offset)) - window.innerHeight * 0.25
+    : saved.position * (document.documentElement.scrollHeight - window.innerHeight)
+  window.scrollTo({ top, behavior: 'instant' })
+  requestAnimationFrame(() => { if (version === restoreVersion) restoringScroll = false })
 }
 
 async function restoreDevicePosition() {
-  if (!data.value) return
-  try {
-    const saved = JSON.parse(localStorage.getItem(localPositionKey()) || 'null')
-    if (typeof saved?.position !== 'number') {
-      hasSavedDevicePosition.value = false
-      restoreNotice.value = 'No saved position on this device yet.'
-    } else {
-      await applyScrollPosition(saved.position)
-      restoreNotice.value = data.value.source.paragraphs.length ? 'Restored this device’s saved position.' : 'Position will restore after the chapter finishes downloading.'
-    }
-  } catch {
-    localStorage.removeItem(localPositionKey())
-    hasSavedDevicePosition.value = false
-    restoreNotice.value = 'The saved position on this device was invalid.'
-  }
+  if (openingPosition) await applyScrollPosition(openingPosition)
+  restoreNotice.value = openingPosition ? 'Restored saved reading position.' : 'No saved position on this device yet.'
   setTimeout(() => { restoreNotice.value = '' }, 2500)
-}
-
-function checkSavedDevicePosition() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(localPositionKey()) || 'null')
-    hasSavedDevicePosition.value = typeof saved?.position === 'number'
-  } catch {
-    hasSavedDevicePosition.value = false
-  }
 }
 
 function resetPositionState() {
   if (!import.meta.client) return
+  restoreVersion++
+  restoringScroll = false
   userScrolled = false
+  openingPosition = pendingRestorePosition = null
   restoreNotice.value = ''
-  pendingRestorePosition = null
-  checkSavedDevicePosition()
+  try {
+    const saved = JSON.parse(localStorage.getItem(localPositionKey()) || 'null')
+    if (Number.isFinite(saved?.position) && saved.position >= 0 && saved.position <= 1) openingPosition = saved
+  } catch { /* Ignore unavailable storage or malformed legacy data. */ }
+  hasSavedDevicePosition.value = Boolean(openingPosition)
+  if (openingPosition) void applyScrollPosition(openingPosition)
 }
 
 function restorePendingPosition() {
-  if (pendingRestorePosition !== null) void applyScrollPosition(pendingRestorePosition)
+  if (pendingRestorePosition) void applyScrollPosition(pendingRestorePosition)
 }
 
 function mobileReader() {
@@ -175,7 +225,7 @@ function startDictionaryPolling() {
     if (dictionaryPoller) clearInterval(dictionaryPoller)
     dictionaryPoller = undefined
     dictionaryNotice.value = status === 'COMPLETED'
-      ? `${data.value?.entities?.length || 0} spoiler-safe name and place entries available through this chapter.`
+      ? `${data.value?.dictionary.entryCount || 0} spoiler-safe name and place entries available through this chapter.`
       : data.value?.dictionary?.error || 'Dictionary inference failed.'
   }, 2000)
 }
@@ -207,10 +257,12 @@ onMounted(() => {
   try { saved = JSON.parse(localStorage.getItem('inkrail-reader') || '{}') } catch { /* Ignore invalid device preferences. */ }
   window.addEventListener('pagehide', saveDevicePosition)
   for (const event of ['wheel', 'touchmove', 'keydown']) window.addEventListener(event, markScrollIntent, { passive: true })
+  chooseDefaultMode = !saved.mode && !data.value
   mode.value = saved.mode || (data.value?.translation.paragraphs.length ? 'translation' : 'source')
   theme.value = saved.theme || 'dark'; fontSize.value = saved.fontSize || 20; contentWidth.value = saved.contentWidth || 760
-  resetPositionState()
+  if (data.value) resetPositionState()
   const onScroll = () => {
+    chapterPercent.value = Math.round(scrollPosition() * 100)
     if (!data.value) return
     if (mobileReader() && window.scrollY > 24) {
       readerChromeVisible.value = false
@@ -230,14 +282,27 @@ onMounted(() => {
   onBeforeUnmount(() => { saveDevicePosition(); window.removeEventListener('pagehide', saveDevicePosition); for (const event of ['wheel', 'touchmove', 'keydown']) window.removeEventListener(event, markScrollIntent); window.removeEventListener('scroll', onScroll); if (saveTimer) clearTimeout(saveTimer); if (localSaveTimer) clearTimeout(localSaveTimer); if (archivePoller) clearInterval(archivePoller); if (chromeTimer) clearTimeout(chromeTimer); if (dictionaryPoller) clearInterval(dictionaryPoller) })
 })
 
-watch(() => data.value?.chapter.id, () => { ensureArchived(); resetPositionState() })
+watch(() => data.value?.chapter.id, (id: string | undefined) => {
+  if (!id) return
+  if (chooseDefaultMode) {
+    mode.value = data.value?.translation.paragraphs.length ? 'translation' : 'source'
+    chooseDefaultMode = false
+  }
+  ensureArchived()
+  resetPositionState()
+  if (['PENDING', 'RUNNING'].includes(data.value?.dictionary?.status || '')) startDictionaryPolling()
+})
 watch(() => data.value?.source.paragraphs.length, restorePendingPosition)
+
+watch([mode, fontSize, contentWidth], () => {
+  if (import.meta.client && !restoringScroll && window.scrollY > 0 && data.value) void applyScrollPosition(capturePosition())
+})
 
 watch([mode, theme, fontSize, contentWidth], () => {
   if (import.meta.client) localStorage.setItem('inkrail-reader', JSON.stringify({ mode: mode.value, theme: theme.value, fontSize: fontSize.value, contentWidth: contentWidth.value }))
 })
 
-const palette = computed(() => theme.value === 'sepia' ? 'bg-[#f0e7d2] text-[#302a20]' : theme.value === 'light' ? 'bg-[#f8f8f5] text-[#20221f]' : 'bg-[#111310] text-[#e9e5dc]')
+const palette = computed(() => theme.value === 'sepia' ? 'bg-[#f0e7d2] text-[#302a20]' : theme.value === 'light' ? 'bg-[#f8f8f5] text-[#20221f]' : 'bg-[#15141d] text-[#f0ebea]')
 const pairs = computed(() => {
   const source = data.value?.source.paragraphs || []; const translation = data.value?.translation.paragraphs || []
   return Array.from({ length: Math.max(source.length, translation.length) }, (_, index) => ({ source: source[index] || '', translation: translation[index] || '' }))
@@ -304,13 +369,19 @@ const translationWarning = computed(() => data.value?.chapter.translations
 </script>
 
 <template>
-  <div v-if="data" class="reader-surface min-h-screen transition-colors" :class="palette" @click.capture="handleReaderTap">
+  <div v-if="data" class="reader-surface chapter-page min-h-screen transition-colors" :class="palette" @click.capture="handleReaderTap">
+    <div aria-hidden="true" class="reading-line" :style="{ transform: 'scaleX(' + chapterPercent / 100 + ')' }" />
     <header @focusin="readerChromeVisible = true" class="sticky top-0 z-40 border-b border-current/10 bg-inherit backdrop-blur-xl transition duration-200 sm:translate-y-0 sm:opacity-100" :class="readerChromeVisible ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-full opacity-0'">
       <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <NuxtLink :to="`/novels/${data.chapter.novel.slug}`" class="btn border-current/10 bg-transparent px-3">← <span class="mobile-hide">Directory</span></NuxtLink>
-        <div class="min-w-0 text-center"><div class="truncate text-sm font-semibold">{{ data.translation.title || data.source.title }}</div><div class="text-[10px] opacity-75">Chapter {{ data.chapter.position }} · {{ data.translationStatus.replaceAll('_', ' ') }}</div></div>
-        <div class="flex w-full justify-center gap-1 rounded-xl sm:w-auto border border-current/10 p-1 text-xs">
-          <button v-for="option in ['translation','source','parallel']" :key="option" class="rounded-lg px-2.5 py-2 capitalize" :class="mode === option ? 'bg-current/10' : 'opacity-75'" :disabled="option !== 'source' && !data.translation.paragraphs.length" @click="mode = option as any">{{ option === 'translation' ? data.chapter.novel.targetLanguage : option === 'source' ? 'Original' : 'Side by side' }}</button>
+        <NuxtLink :to="`/novels/${data.chapter.novel.slug}`" class="btn border-current/10 bg-transparent px-3" aria-label="Chapter directory"><ActionIcon name="back" /> <span class="mobile-hide">Directory</span></NuxtLink>
+        <div class="min-w-0 flex-1 text-center"><div class="truncate text-sm font-semibold">{{ data.translation.title || data.source.title }}</div><div class="text-[10px] opacity-75">Chapter {{ data.chapter.position }} · {{ data.translationStatus.replaceAll('_', ' ') }}</div></div>
+        <select v-model="mode" aria-label="Reading mode" class="mode-picker sm:hidden">
+          <option value="translation" :disabled="!data.translation.paragraphs.length">{{ translationLabel(data.chapter.novel.targetLanguage) }}</option>
+          <option value="source">Original</option>
+          <option value="parallel" :disabled="!data.translation.paragraphs.length">Side by side</option>
+        </select>
+        <div class="hidden w-full justify-center gap-1 rounded-xl sm:flex sm:w-auto border border-current/10 p-1 text-xs">
+          <button v-for="option in ['translation','source','parallel']" :key="option" class="min-w-0 flex-1 rounded-lg px-1 py-2" :aria-pressed="mode === option" :class="mode === option ? 'bg-current/10' : 'opacity-75'" :disabled="option !== 'source' && !data.translation.paragraphs.length" @click="mode = option as any">{{ option === 'translation' ? translationLabel(data.chapter.novel.targetLanguage) : option === 'source' ? 'Original' : 'Side by side' }}</button>
         </div>
       </div>
     </header>
@@ -320,14 +391,14 @@ const translationWarning = computed(() => data.value?.chapter.translations
         <p class="mb-3 text-xs uppercase tracking-[.2em] opacity-75">{{ data.chapter.novel.titleTranslated || data.chapter.novel.titleOriginal }}</p>
         <h1 class="font-serif text-3xl font-semibold leading-tight md:text-4xl">{{ mode === 'source' ? data.source.title : data.translation.title || data.source.title }}</h1>
         <p v-if="mode !== 'source' && data.translation.title" class="mt-3 font-serif text-sm opacity-75">{{ data.source.title }}</p>
-        <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
           <button v-if="canTranslate" class="btn border-current/10 bg-transparent" :disabled="translationBusy" @click="translateChapter">{{ translationBusy ? 'Queueing…' : 'Translate this chapter' }}</button>
           <template v-else-if="canCancel">
             <button v-if="data.translationStatus === 'QUEUED'" class="btn border-current/10 bg-transparent" :disabled="translationBusy || Boolean(data.translationJob?.priority)" @click="prioritizeTranslation">{{ data.translationJob?.priority ? 'Prioritized' : 'Prioritize translation' }}</button>
             <button class="btn border-current/10 bg-transparent" :disabled="translationBusy" @click="cancelTranslation">{{ data.translationStatus === 'TRANSLATING' ? 'Cancel active translation' : 'Remove from queue' }}</button>
           </template>
           <span v-if="data.translationStatus === 'TRANSLATING'" class="text-xs opacity-75">Codex CLI is working now.</span>
-          <button v-if="features?.translation" class="btn border-current/10 bg-transparent" :disabled="dictionaryBusy" @click="inferChapterEntities">{{ dictionaryBusy ? 'Queueing…' : 'Scan names & places' }}</button>
+          <button v-if="features?.translation" class="text-sm opacity-80 underline underline-offset-4" :disabled="dictionaryBusy" @click="inferChapterEntities">{{ dictionaryBusy ? 'Queueing…' : 'Scan names & places' }}</button>
         </div>
         <p v-if="!features?.translation" class="mt-3 text-sm">Translation and name scanning are disabled. To enable it, open tray Settings → Edit configuration, set INKRAIL_ENABLE_TRANSLATION=true, then apply configuration and restart.</p>
         <p v-if="translationNotice" class="mt-3 text-xs opacity-75">{{ translationNotice }}</p>
@@ -339,13 +410,14 @@ const translationWarning = computed(() => data.value?.chapter.translations
 
       <article class="font-serif" :style="{ fontSize: `${fontSize}px`, lineHeight: 1.9 }">
         <div v-if="!data.source.paragraphs.length" class="rounded-2xl border border-current/10 p-6 text-center text-sm opacity-75"><p>{{ archiveError || (archiveBusy ? 'Downloading this chapter automatically…' : 'Preparing chapter download…') }}</p><button v-if="archiveError" class="btn mt-4 border-current/10 bg-transparent" @click="ensureArchived">Retry</button></div>
+        <LoadingSkeleton v-if="!data.source.paragraphs.length && !archiveError" variant="reader" label="Loading chapter text" />
         <template v-if="mode === 'parallel'">
-          <div v-for="(pair, index) in pairs" :key="index" class="grid gap-4 border-b border-current/10 py-6 md:grid-cols-2 md:gap-10">
-            <p class="m-0 opacity-60"><EntityText :text="pair.source" :entities="data.entities || []" @select="openEntity" /></p><p class="m-0"><EntityText :text="pair.translation || '—'" :entities="data.entities || []" @select="openEntity" /></p>
+          <div v-for="(pair, index) in pairs" :key="index" :data-reader-paragraph="index" class="grid gap-4 border-b border-current/10 py-6 md:grid-cols-2 md:gap-10">
+            <p class="m-0 opacity-60"><EntityText :text="pair.source" :match="matchEntities" @select="openEntity" /></p><p class="m-0"><EntityText :text="pair.translation || '—'" :match="matchEntities" @select="openEntity" /></p>
           </div>
         </template>
         <template v-else>
-          <p v-for="(paragraph, index) in (mode === 'source' ? data.source.paragraphs : data.translation.paragraphs.length ? data.translation.paragraphs : data.source.paragraphs)" :key="index" class="mb-[1.2em]"><EntityText :text="paragraph" :entities="data.entities || []" @select="openEntity" /></p>
+          <p v-for="(paragraph, index) in (mode === 'source' ? data.source.paragraphs : data.translation.paragraphs.length ? data.translation.paragraphs : data.source.paragraphs)" :key="index" :data-reader-paragraph="index" class="mb-[1.2em]"><EntityText :text="paragraph" :match="matchEntities" @select="openEntity" /></p>
         </template>
       </article>
 
@@ -354,21 +426,22 @@ const translationWarning = computed(() => data.value?.chapter.translations
         <button class="btn w-full border-current/15 bg-transparent" :disabled="translationBusy" @click="approve">Approve current translation</button>
       </div>
 
-      <div class="mt-16 flex items-center justify-between border-t border-current/10 pt-8">
-        <NuxtLink v-if="data.previous" :to="`/novels/${data.chapter.novel.slug}/chapters/${data.previous.id}`" class="btn border-current/10 bg-transparent">← Previous</NuxtLink><span v-else />
+      <div class="chapter-navigation mt-16 flex items-center justify-between border-t border-current/10 pt-8">
+        <NuxtLink v-if="data.previous" :to="`/novels/${data.chapter.novel.slug}/chapters/${data.previous.id}`" class="btn border-current/10 bg-transparent"><ActionIcon name="back" /> Previous</NuxtLink><span v-else />
         <button v-if="data.translationStatus === 'TRANSLATED'" class="text-xs opacity-75 hover:opacity-100" @click="approve">Mark approved</button>
-        <NuxtLink v-if="data.next" :to="`/novels/${data.chapter.novel.slug}/chapters/${data.next.id}`" class="btn border-current/10 bg-transparent">Next →</NuxtLink>
+        <NuxtLink v-if="data.next" :to="`/novels/${data.chapter.novel.slug}/chapters/${data.next.id}`" class="btn border-current/10 bg-transparent">Next <ActionIcon name="next" /></NuxtLink>
       </div>
     </main>
 
     <p v-if="restoreNotice" class="fixed bottom-20 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-current/10 bg-inherit px-4 py-2 text-center text-xs shadow-xl backdrop-blur-xl">{{ restoreNotice }}</p>
 
-    <div class="reader-settings fixed bottom-4 left-4 z-30 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-2xl border border-current/10 bg-inherit p-2 text-xs shadow-2xl backdrop-blur-xl sm:left-1/2 sm:-translate-x-1/2">
-      <button class="flex h-8 items-center gap-1.5 rounded-lg border border-current/10 px-2.5" :class="hasSavedDevicePosition ? '' : 'opacity-75'" aria-label="Restore saved reading position" title="Restore saved reading position" @click="restoreDevicePosition"><span aria-hidden="true">↶</span><span class="hidden sm:inline">Restore</span></button>
-      <select aria-label="Reading theme" v-model="theme" class="rounded-lg border border-current/10 bg-transparent px-2 py-2"><option value="dark">Dark</option><option value="sepia">Sepia</option><option value="light">Light</option></select>
-      <button class="h-8 w-8 rounded-lg border border-current/10" @click="fontSize = Math.max(15, fontSize - 1)">A−</button>
-      <span class="w-7 text-center opacity-75">{{ fontSize }}</span>
-      <button class="h-8 w-8 rounded-lg border border-current/10" @click="fontSize = Math.min(30, fontSize + 1)">A+</button>
+    <div class="reader-dock fixed z-50 flex flex-wrap items-center justify-center rounded-xl border border-current/15 bg-inherit p-0.5 text-xs shadow-xl">
+      <button class="dock-control" :class="{ 'opacity-75': !hasSavedDevicePosition }" aria-label="Restore saved reading position" title="Restore saved reading position" @click="restoreDevicePosition"><ActionIcon name="retry" class="text-lg" /></button>
+      <select v-model="theme" aria-label="Reading theme" class="dock-control bg-transparent"><option value="dark">Dark</option><option value="sepia">Sepia</option><option value="light">Light</option></select>
+      <button class="dock-control" aria-label="Decrease font size" :disabled="fontSize <= 15" @click="fontSize = Math.max(15, fontSize - 1)">A−</button>
+      <output class="text-center tabular-nums opacity-75" aria-label="Font size">{{ fontSize }}</output>
+      <button class="dock-control" aria-label="Increase font size" :disabled="fontSize >= 30" @click="fontSize = Math.min(30, fontSize + 1)">A+</button>
+      <LazyJobQueueToolbar />
     </div>
 
     <template v-if="selectedEntity">
@@ -377,7 +450,7 @@ const translationWarning = computed(() => data.value?.chapter.translations
         <header class="relative isolate overflow-hidden p-5" :class="selectedEntity.avatarUrl ? 'text-white' : ''">
           <div v-if="selectedEntity.avatarUrl" class="absolute inset-0 -z-20 scale-110 bg-cover bg-center opacity-75 blur-xl" :style="{ backgroundImage: `url(${selectedEntity.avatarUrl})` }" />
           <div v-if="selectedEntity.avatarUrl" class="absolute inset-0 -z-10 bg-gradient-to-r from-black/85 via-black/65 to-black/30" />
-          <div class="flex items-start justify-between gap-4"><div class="flex min-w-0 items-center gap-3"><img v-if="selectedEntity.avatarUrl" :src="selectedEntity.avatarUrl" :alt="selectedEntity.translatedName || selectedEntity.originalName" class="h-16 w-16 shrink-0 rounded-2xl border border-white/15 object-cover shadow-xl" /><div class="min-w-0"><span class="text-[10px] font-semibold uppercase tracking-[.18em] opacity-75">{{ selectedEntity.type === 'CHARACTER' ? 'Character' : 'Place' }}</span><h2 class="mt-1 truncate font-serif text-2xl font-semibold">{{ selectedEntity.translatedName || selectedEntity.originalName }}</h2><p v-if="selectedEntity.translatedName" class="mt-1 text-sm opacity-75">{{ selectedEntity.originalName }}</p></div></div><button type="button" class="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-current/15 bg-black/10 opacity-70 backdrop-blur hover:opacity-100" aria-label="Close reference" @click="closeEntity">✕</button></div>
+          <div class="flex items-start justify-between gap-4"><div class="flex min-w-0 items-center gap-3"><img v-if="selectedEntity.avatarUrl" :src="selectedEntity.avatarUrl" :alt="selectedEntity.translatedName || selectedEntity.originalName" class="h-16 w-16 shrink-0 rounded-2xl border border-white/15 object-cover shadow-xl" /><div class="min-w-0"><span class="text-[10px] font-semibold uppercase tracking-[.18em] opacity-75">{{ selectedEntity.type === 'CHARACTER' ? 'Character' : 'Place' }}</span><h2 class="mt-1 truncate font-serif text-2xl font-semibold">{{ selectedEntity.translatedName || selectedEntity.originalName }}</h2><p v-if="selectedEntity.translatedName" class="mt-1 text-sm opacity-75">{{ selectedEntity.originalName }}</p></div></div><button type="button" class="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-current/15 bg-black/10 opacity-70 backdrop-blur hover:opacity-100" aria-label="Close reference" @click="closeEntity"><ActionIcon name="clear" /></button></div>
           <button v-if="selectedEntity.fullBodyImageUrl" type="button" class="mt-4 rounded-full border border-current/15 bg-black/15 px-3 py-1.5 text-[11px] font-semibold backdrop-blur" :aria-expanded="fullBodyOpen" @click="fullBodyOpen = !fullBodyOpen">{{ fullBodyOpen ? 'Hide full body' : 'View full body' }}</button>
         </header>
         <div v-if="fullBodyOpen && selectedEntity.fullBodyImageUrl" class="border-y border-current/10 bg-black/15 p-3"><img :src="selectedEntity.fullBodyImageUrl" :alt="`Full-body view of ${selectedEntity.translatedName || selectedEntity.originalName}`" class="mx-auto max-h-[54vh] w-auto rounded-2xl object-contain shadow-2xl" /></div>
@@ -398,6 +471,33 @@ const translationWarning = computed(() => data.value?.chapter.translations
       </aside>
     </template>
   </div>
-  <p v-else-if="pending" role="status" class="p-8">Opening chapter…</p>
+  <LoadingSkeleton v-else-if="!error" variant="reader" label="Opening chapter" />
   <PageError v-else :error="error" :back-to="`/novels/${route.params.slug}`" @retry="refresh()" />
 </template>
+
+<style scoped>
+.reading-line { position:fixed; inset:0 0 auto; height:3px; z-index:51; pointer-events:none; background:#eb916f; transform-origin:left; }
+.chapter-page > header > div { padding-block:.5rem; gap:.5rem; }
+.chapter-page > header button[aria-pressed=true] { background:var(--accent); color:var(--ink); opacity:1; }
+.chapter-page main { padding-inline:max(20px,env(safe-area-inset-left)) max(20px,env(safe-area-inset-right)); overflow-wrap:anywhere; }
+.chapter-page article { text-rendering:optimizeLegibility; }
+.chapter-navigation { flex-wrap:wrap; gap:8px; }
+@media(max-width:639px) {
+  .chapter-page > header { padding-top:env(safe-area-inset-top,0px); }
+  .chapter-page > header > div { padding:2px 4px; gap:4px; }
+  .chapter-page > header .btn { min-width:44px; padding:0; border:none; }
+  .chapter-page .mode-picker { width:min(36vw,130px); background-color:transparent; color:inherit; text-align:right; text-overflow:ellipsis; border:0; }
+  .chapter-page .mode-picker option { color:var(--text); background:var(--panel); }
+  .chapter-page main { padding-top:18px; padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
+  .chapter-page main > div:first-child { margin-bottom:16px; }
+  .chapter-page h1 { font-size:1.36rem; line-height:1.23; text-wrap:balance; }
+  .chapter-page select { font-size:16px; }
+  .chapter-page main > div:first-child > p { margin-block:5px; }
+  .chapter-page main > div:first-child > div { margin-top:4px; }
+  .chapter-page .reader-dock { border-radius:14px; }
+  .chapter-navigation > button { order:3; width:100%; }
+}
+.reader-dock { border-radius:20px; box-shadow:0 4px 22px #0003; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom, 0px) + .375rem); width:max-content; max-width:calc(100% - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)); }
+.dock-control { height:44px; border-radius:.5rem; padding:0 .2rem; }
+.dock-control:focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
+</style>

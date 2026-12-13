@@ -24,13 +24,17 @@ export async function putNovelInLibrary(novelId: string, libraryId?: string) {
   return target
 }
 
-export async function preferredLibraryForSource(sourceSite: string) {
+export async function rememberedLibraryForSource(sourceSite: string) {
   const preference = await prisma.sourcePreference.findUnique({ where: { sourceSite } })
   if (preference) {
     const library = await prisma.library.findUnique({ where: { id: preference.lastLibraryId } })
     if (library) return library
   }
-  return ensureDefaultLibrary()
+  return null
+}
+
+export async function preferredLibraryForSource(sourceSite: string) {
+  return await rememberedLibraryForSource(sourceSite) || ensureDefaultLibrary()
 }
 
 export async function rememberSourceLibrary(sourceSite: string, libraryId: string) {

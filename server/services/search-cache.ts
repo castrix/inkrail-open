@@ -3,6 +3,11 @@ const globalCache = globalThis as unknown as { inkrailSourceSearchCache?: Map<st
 const cache = globalCache.inkrailSourceSearchCache ||= new Map<string, Entry<any>>()
 const pending = globalCache.inkrailSearchPending ||= new Map<string, Promise<any>>()
 
+export function freshSourceSearch(key: string) {
+  const entry = cache.get(key)
+  return entry && entry.freshUntil > Date.now() ? entry.value : undefined
+}
+
 export async function cachedSourceSearch<T extends Record<string, unknown>>(key: string, loader: () => Promise<T>, force = false) {
   const now = Date.now(), existing = cache.get(key) as Entry<T> | undefined
   function load() {

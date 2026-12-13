@@ -1,0 +1,31 @@
+/* Keep the title content and compact action groups independent of the shared navigation and theme. */
+.title-index { overflow-wrap:anywhere; }
+.title-index .pagination-button[aria-current="page"] { opacity:1; }
+.title-index input[type=search]::placeholder { font-size:.875rem; }
+.title-index .overview .options .btn { gap:.5rem; }
+.title-index .overview .options .btn svg { font-size:inherit; }
+@media (max-width:639px) {
+  .room-framed main > .title-index { padding:.625rem .75rem 1rem; }
+  .title-index .field { min-height:44px; padding-block:.45rem; }
+  .title-index .text-xs { font-size:.8125rem; line-height:1.45; }
+}
+
+.title-index [data-skeleton="line"].mb-6 { min-height:1rem; width:55%; max-width:16rem; }
+.title-index [data-skeleton="cards"].block-reference { grid-template-columns:1fr; }
+.title-index .source-actions-pending i:first-child { width:7.7rem; }
+.title-index .source-actions-pending i:nth-child(2) { width:6.4rem; }
+@media (max-width:959px) {
+  .title-index [data-skeleton="line"].mb-6 { min-height:1.18rem; }
+}
+
+/* Keep the original legible and in place during Indonesian translation. */
+.title-index .overview.translation-pending .metadata h1,
+.title-index .overview.translation-pending .metadata p,
+.title-index .overview.translation-pending .metadata .badge-muted,
+.title-index .overview.translation-pending .synopsis,
+.title-index .overview.translation-pending .tags > * { color:#bcc6ff; }
+.title-index .overview.translation-pending .metadata h1 { color:#d0d6ff; }
+
+.title-index .novel-overview .synopsis { min-height:2.8rem; }
+.title-index .chapter-translate { gap:4px; padding-inline:.45rem; }
+.title-index .chapter-translate svg { font-size:1em; }

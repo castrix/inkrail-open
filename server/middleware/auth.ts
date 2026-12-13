@@ -9,12 +9,14 @@ export default defineEventHandler((event) => {
     if (!expected || expected.length !== actual.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(actual))) throw createError({ statusCode: 401, statusMessage: 'Worker authentication required' })
     return
   }
-  if (useRuntimeConfig().authBypass && !path.startsWith('/api/extensions')) return
+  const bypass = useRuntimeConfig().authBypass && !path.startsWith('/api/extensions')
+  const protectedMutation = /^\/api\/(?:libraries|apps)(?:\/|$)/.test(path) || /^\/api\/(?:jobs\/(?:resume-all|[^/]+\/resume)|browser\/sessions|sources\/[^/]+\/(?:browser|resolve|resume)|manga\/[^/]+\/sync|novels\/import)\/?$/.test(path)
+  if (bypass && !protectedMutation && !['/api/jobs/workers', '/api/novel-language', '/api/manga/downloads', '/api/novels/downloads', '/api/browse/migrate'].includes(path)) return
   if (!path.startsWith('/api/')) return
   if (!['GET', 'HEAD', 'OPTIONS'].includes(event.method)) {
     const origin = getHeader(event, 'origin')
-    if (origin && new URL(origin).host !== getHeader(event, 'host')) throw createError({ statusCode: 403, statusMessage: 'Cross-origin request rejected' })
+    if (origin && (!URL.canParse(origin) || new URL(origin).host !== getHeader(event, 'host'))) throw createError({ statusCode: 403, statusMessage: 'Cross-origin request rejected' })
   }
-  if (path === '/api/auth/login') return
+  if (bypass || path === '/api/auth/login') return
   requireOwner(event)
 })

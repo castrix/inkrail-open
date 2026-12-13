@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#171620">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/offline.css">
+  <title>Offline library · Inkrail</title>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <defs>
+    <path id="back" d="m15 5-7 7 7 7"/>
+    <path id="next" d="m9 5 7 7-7 7"/>
+    <path id="bookmark" d="M6 3h12v18l-6-4-6 4z"/>
+    <path id="phone" d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18.5h2"/>
+    <path id="retry" d="M3 10a9 9 0 1 1 1 7M3 4v6h6"/>
+    <path id="download" d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+    <path id="library" d="M3 4h4v16H3z M9 4h3v16H9z M14 6l3-1 4 14-3 1z"/>
+    <path id="update" d="M3 10a9 9 0 1 1 1 7 M3 4v6h6"/>
+    <path id="delete" d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>
+    <path id="list" d="M3 6h1m4 0h13M3 12h1m4 0h13M3 18h1m4 0h13"/>
+    <path id="down" d="m6 9 6 6 6-6"/>
+  </defs>
+</svg>
+<header>
+  <nav aria-label="Navigation">
+    <a id="parent" href="/library"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#back"/></svg><span>Library</span></a>
+    <span class="device"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#phone"/></svg><span>On this device</span></span>
+  </nav>
+</header>
+<main>
+  <div class="title"><h1>Offline library</h1><span id="count" hidden></span><a id="exports-link" href="/offline.html#exports" hidden>EPUB exports</a></div>
+  <p role="status" id="status"></p>
+  <div id="view"></div>
+</main>
+<template id="empty">
+  <section class="empty">
+    <svg class="illustration" aria-hidden="true" viewBox="0 0 212 114" fill="none">
+      <defs>
+        <linearGradient id="paper" x1="0" y1="0" x2="0.85" y2="1">
+          <stop stop-color="#fff0c7"/><stop offset="1" stop-color="#ffad8b"/>
+        </linearGradient>
+      </defs>
+      <ellipse cx="107" cy="99" rx="68" ry="6" fill="#080711" opacity=".6"/>
+      <g stroke="#ffc6a9" stroke-width="1.5">
+        <path opacity=".48" stroke-dasharray="2 5" d="M15 73C-7 42 83 17 152 23s61 52 26 53"/>
+        <path fill="#7a4954" d="M43 46q35-5 63 12 29-17 63-12l7 44q-30-5-70 7-40-12-70-7z"/>
+        <path fill="#d67661" d="M47 40q31 1 59 14 28-13 59-14l6 45q-32-1-65 10-33-11-65-10z"/>
+      </g>
+      <path fill="url(#paper)" d="M52 34q35 0 54 18 19-18 54-18l5 46q-35 0-59 13-24-13-59-13z"/>
+      <g stroke="#955652" stroke-width="1.6" stroke-linecap="round" opacity=".7">
+        <path d="M106 52v39M60 48q20 1 36 11m-37-3q19 0 37 11m-38-3q22 1 32 8M150 58q-18 1-34 10m34-2q-17 1-34 10"/>
+      </g>
+      <path fill="#fc967a" stroke="#4b303b" stroke-width="2.5" stroke-linejoin="round" d="m117 14 26-5 7 42-15-7-12 12z"/>
+      <path d="m39 13 2 8 8 2-8 2-2 8-2-8-8-2 8-2zM179 23l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#ffd992"/>
+      <path d="M78 15v10m-5-5h10m109 41v8m-4-4h8" stroke="#efc4fa" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <h2>Save a novel for later</h2>
+    <p>Read here without a connection, even when your Inkrail server is off.</p>
+    <ol>
+      <li><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#library"/></svg><span>While online, open a novel in <strong>Library</strong>.</span></li>
+      <li><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#download"/></svg><span>Tap <strong>Download</strong> under Chapters. Wait for all chapters to finish.</span></li>
+      <li><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#bookmark"/></svg><span>Tap <strong>Save offline</strong>. Use the bookmark at the top of Inkrail to come back here.</span></li>
+    </ol>
+    <a class="button primary" href="/library"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#library"/></svg>Open Library</a>
+  </section>
+</template>
+<template id="row">
+  <div class="book">
+    <a>
+      <span class="spine"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#bookmark"/></svg></span>
+      <span><strong></strong><small></small></span>
+    </a>
+    <button type="button" title="Manage offline copy" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.5"/></svg></button>
+  </div>
+</template>
+<template id="export-row">
+  <div class="export-row">
+    <a class="export-title"><strong></strong><small class="loading">Checking chapters</small></a>
+    <a class="export-action loading"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#download"/></svg><span>Export</span></a>
+    <button type="button" title="Remove from exports" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#delete"/></svg></button>
+  </div>
+</template>
+<dialog id="remove-export" aria-labelledby="remove-title">
+  <h2 id="remove-title">Remove from exports?</h2>
+  <p>This removes <strong></strong> from the list in this browser. Your EPUB files, library and downloads will stay intact.</p>
+  <button class="danger" type="button">Remove from list</button>
+  <form method="dialog"><button autofocus>Cancel</button></form>
+</dialog>
+<dialog id="manage" aria-labelledby="manage-title">
+  <h2 id="manage-title"></h2>
+  <p id="explain"></p>
+  <a class="button" id="refresh"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#update"/></svg>Update offline copy</a>
+  <a class="button" id="download-epub"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#download"/></svg>Export EPUB</a>
+  <button class="danger" id="remove"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#delete"/></svg><span>Remove from device</span></button>
+  <form method="dialog"><button autofocus>Cancel</button></form>
+</dialog>
+<template id="reading">
+  <article><h2 tabindex="-1"></h2></article>
+  <nav class="controls" aria-label="Chapters">
+    <div class="progress"></div>
+    <button aria-label="Previous chapter"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#back"/></svg>Prev</button>
+    <label>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#list"/></svg>
+      <span></span>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#down"/></svg>
+      <select aria-label="Choose chapter"></select>
+    </label>
+    <button aria-label="Next chapter">Next<svg aria-hidden="true" viewBox="0 0 24 24"><use href="#next"/></svg></button>
+  </nav>
+</template>
+<script type="module">
+import { deviceStorageAvailable, savedBooks, readCopy, removeCopy, saveCopy, saveError,
+  prefersExport, epubExports, addExport, removeExport } from '/offline-books.js'
+
+const $ = selector => document.querySelector(selector)
+const view = $('#view'), heading = $('h1'), status = $('#status'), parent = $('#parent')
+const libraryName = heading.textContent
+const manage = $('#manage')
+let active = null, loadedBook = null, generation = 0
+function el(tag, text) {
+  const node = document.createElement(tag)
+  node.textContent = text
+  return node
+}
+function locationFor(slug, chapter) {
+  const params = new URLSearchParams({book:slug})
+  if (chapter) params.set('chapter',chapter)
+  return '/offline.html#' + params
+}
+function position(slug) {
+  try { return JSON.parse(localStorage.getItem('offline-position:' + slug) || 'null') } catch { return null }
+}
+function remember() {
+  if (!active) return
+  const y = Math.max(scrollY, 0)
+  const height = document.documentElement.scrollHeight - innerHeight
+  active.bar.style.transform = 'scaleX(' + (height > 0 ? Math.min(y / height, 1) : 1) + ')'
+  try {
+    localStorage.setItem('offline-position:' + active.slug, JSON.stringify({
+      id:active.id, y, chapter:active.chapter, read:Date.now()
+    }))
+  } catch { /* Reading still works in private browsing. */ }
+}
+window.addEventListener('pagehide', remember)
+document.addEventListener('visibilitychange', () => { if (document.hidden) remember() })
+let pendingFrame = 0
+window.addEventListener('scroll', () => {
+  if (active && !pendingFrame) pendingFrame = requestAnimationFrame(() => { pendingFrame=0; remember() })
+}, {passive:true})
+function openMenu(book) {
+  $('#manage-title').textContent = book.title
+  $('#explain').textContent = 'Update while connected to Inkrail to get new chapters and translations.'
+  const update = $('#refresh'), remove = $('#remove')
+  const download = $('#download-epub')
+  download.href = '/api/novels/' + encodeURIComponent(book.slug) + '/epub'
+  download.download = book.slug + '.epub'
+  download.hidden = false
+  update.hidden = false
+  update.href = '/offline.html#save=' + encodeURIComponent(book.slug)
+  update.onclick = () => manage.close()
+  remove.querySelector('span').textContent = 'Remove from device'
+  remove.onclick = () => {
+    update.hidden = true
+    download.hidden = true
+    $('#explain').textContent = 'Remove this copy and its reading position from this device? Your Inkrail library and downloads will stay intact.'
+    remove.querySelector('span').textContent = 'Remove offline copy'
+    remove.onclick = async () => {
+      manage.close()
+      try { await removeCopy(book.slug); await render() }
+      catch { status.textContent = 'Could not remove this copy. Try again.' }
+    }
+    manage.querySelector('form button').focus()
+  }
+  manage.showModal()
+}
+function updateConnection() {
+  const open = $('.empty a')
+  if (open) open.lastChild.textContent = navigator.onLine ? 'Open Library' : 'Reconnect to open Library'
+}
+window.addEventListener('online', updateConnection)
+window.addEventListener('offline', updateConnection)
+function shelf(books) {
+  if (!books.length) {
+    view.append($('#empty').content.cloneNode(true))
+    updateConnection()
+    return
+  }
+  $('#count').hidden = false
+  $('#count').textContent = books.length
+  for (const book of books) book.last = position(book.slug)
+  books.sort((a,b) => (b.last?.read || b.saved) - (a.last?.read || a.saved))
+  for (const book of books) {
+    const row = $('#row').content.cloneNode(true)
+    const link = row.querySelector('a'), action = row.querySelector('button')
+    link.href = locationFor(book.slug)
+    link.setAttribute('aria-label',book.title)
+    row.querySelector('strong').textContent = book.title
+    row.querySelector('small').textContent = book.last?.chapter
+      ? 'Resume · Chapter ' + book.last.chapter + ' of ' + book.count
+      : book.count + (book.count === 1 ? ' chapter' : ' chapters') + ' · Read offline'
+    action.setAttribute('aria-label','Manage ' + book.title)
+    action.onclick = () => openMenu(book)
+    view.append(row)
+  }
+}
+function reader(data, requested) {
+  const previous = position(data.slug)
+  let index = data.chapters.findIndex(c => c.id === (requested || previous?.id || data.chapterId))
+  if (index < 0) index = 0
+  const chapter = data.chapters[index]
+  heading.textContent = data.title
+  document.title = chapter.title + ' · ' + data.title
+  document.body.classList.add('reader')
+  view.append($('#reading').content.cloneNode(true))
+  const picker = $('select')
+  for (const [i,c] of data.chapters.entries()) picker.add(new Option((i+1) + ' · ' + c.title,c.id))
+  picker.value = chapter.id
+  $('.controls label span').textContent = (index+1) + ' / ' + data.chapters.length
+  function go(id) {
+    remember()
+    active = null
+    history.replaceState(null, '', locationFor(data.slug,id))
+    view.replaceChildren()
+    reader(data,id)
+    $('article h2').focus({preventScroll:true})
+  }
+  picker.onchange = () => go(picker.value)
+  const [back,next] = document.querySelectorAll('.controls button')
+  back.disabled = index === 0
+  next.disabled = index === data.chapters.length-1
+  back.onclick = () => go(data.chapters[index-1].id)
+  next.onclick = () => go(data.chapters[index+1].id)
+  $('article h2').textContent = chapter.title
+  const paragraphs = document.createDocumentFragment()
+  for (const p of chapter.paragraphs) paragraphs.append(el('p',p))
+  $('article').append(paragraphs)
+  scrollTo(0, previous?.id === chapter.id ? previous.y : 0)
+  active = {slug:data.slug, id:chapter.id, chapter:index+1, bar:$('.progress')}
+  remember()
+}
+function exportList(explicit = false) {
+  exportRequest = new AbortController()
+  const rows = epubExports()
+  // Keep the library title when exports are the only available reading option.
+  if (explicit) {
+    heading.textContent = 'EPUB exports'
+    document.title = 'EPUB exports · Inkrail'
+  }
+  $('.device span').textContent = explicit ? 'This browser' : 'EPUB exports'
+  $('#exports-link').hidden = true
+  if (!rows.length) {
+    view.append($('#empty').content.cloneNode(true))
+    $('.empty h2').textContent = 'Add a novel to export'
+    $('.empty p').textContent = 'Download an EPUB while connected to Inkrail. You can then read the file offline in Books.'
+    $('.empty li:last-child span').textContent = 'Tap Save offline to add it here. Return with the bookmark and tap Export.'
+    updateConnection()
+    return
+  }
+  $('#count').hidden = false
+  $('#count').textContent = rows.length
+  const note = el('p','On iPhone, tap Export, open the EPUB in Downloads, then choose Share → Books.')
+  note.className = 'export-note'
+  view.append(note)
+  const list = el('div')
+  list.className = 'export-list'
+  view.append(list)
+  const entries = rows.map(book => {
+    const row = $('#export-row').content.cloneNode(true)
+    const title = row.querySelector('.export-title'), detail = row.querySelector('small')
+    const action = row.querySelector('.export-action'), remove = row.querySelector('button')
+    const path = '/novels/' + encodeURIComponent(book.slug)
+    title.href = path
+    row.querySelector('strong').textContent = book.title
+    remove.setAttribute('aria-label','Remove ' + book.title + ' from exports')
+    remove.onclick = () => {
+      const dialog = $('#remove-export')
+      dialog.querySelector('strong').textContent = book.title
+      dialog.querySelector('.danger').onclick = () => {
+        dialog.close()
+        try { removeExport(book.slug); render() }
+        catch { status.textContent = 'Allow site storage to edit this list.' }
+      }
+      dialog.showModal()
+    }
+    list.append(row)
+    function show(counts) {
+      detail.className = ''
+      action.classList.remove('loading')
+      if (!counts) {
+        detail.textContent = 'Couldn’t check chapters'
+        action.querySelector('span').textContent = 'Retry'
+        action.querySelector('use').setAttribute('href','#retry')
+        action.setAttribute('aria-label','Check chapters again for ' + book.title)
+        action.href = location.href
+        action.onclick = event => { event.preventDefault(); render() }
+        return
+      }
+      const ready = counts.total > 0 && counts.completed === counts.total
+      detail.textContent = ready
+        ? counts.total + (counts.total === 1 ? ' chapter' : ' chapters') + ' · Ready'
+        : counts.completed + ' of ' + counts.total + ' downloaded'
+      action.classList.toggle('ready', ready)
+      action.querySelector('span').textContent = ready ? 'Export' : 'Chapters'
+      action.querySelector('use').setAttribute('href', ready ? '#download' : '#next')
+      action.setAttribute('aria-label',(ready ? 'Export EPUB for ' : 'Finish downloading ') + book.title)
+      action.href = ready ? '/api' + path + '/epub' : path + '#chapters'
+      if (ready) action.download = book.slug + '.epub'
+    }
+    return {id:book.id,show}
+  })
+  // Only ask for counts, in API-sized batches. No chapter text or EPUB is
+  // requested until the reader explicitly chooses a title to export.
+  for (let i=0; i<entries.length; i+=80) {
+    const batch = entries.slice(i,i+80)
+    const ids = batch.map(entry => entry.id).filter(Boolean)
+    if (!ids.length) { batch.forEach(entry => entry.show()); continue }
+    const params = new URLSearchParams({ids:ids.join(','),totals:'1'})
+    fetch('/api/library/download-counts?' + params, {cache:'no-store',signal:exportRequest.signal})
+      .then(response => response.ok ? response.json() : null)
+      .then(totals => {
+        if (!list.isConnected) return
+        for (const entry of batch) {
+          const counts = totals && entry.id ? totals[entry.id]?.chapters || {total:0,completed:0} : null
+          entry.show(counts)
+        }
+      })
+      .catch(() => { if (list.isConnected) batch.forEach(entry => entry.show()) })
+  }
+}
+let exportRequest
+function offerEpub(slug) {
+  const link = el('a','Download EPUB')
+  link.className = 'button primary'
+  link.href = '/api/novels/' + encodeURIComponent(slug) + '/epub'
+  link.download = slug + '.epub'
+  view.append(link)
+}
+async function render() {
+  const epoch = ++generation
+  remember(); active = null
+  exportRequest?.abort()
+  if (manage.open) manage.close()
+  if ($('#remove-export').open) $('#remove-export').close()
+  $('.device span').textContent = 'On this device'
+  $('#exports-link').hidden = true
+  document.body.classList.remove('reader')
+  view.replaceChildren()
+  $('#count').hidden = true
+  heading.textContent = libraryName
+  document.title = libraryName + ' · Inkrail'
+  scrollTo(0,0)
+  const params = new URLSearchParams(location.hash.slice(1))
+  const path = location.pathname.match(/^\/novels\/([^/]+)(?:\/chapters\/([^/]+))?\/?$/)
+  const save = params.get('save')
+  const slug = save || params.get('book') || (path && decodeURIComponent(path[1]))
+  parent.href = slug ? '/offline.html' : '/library'
+  parent.querySelector('span').textContent = slug ? libraryName : 'Library'
+  status.textContent = !slug && location.pathname !== '/offline.html'
+    ? 'Inkrail is unreachable. You can still read books saved on this device.' : ''
+  try {
+    // The bookmark always works over plain HTTP. The export list needs only
+    // a title and slug. File generation is deferred to the explicit Export link.
+    if (!deviceStorageAvailable() && save) {
+      const response = await fetch('/api/novels/' + encodeURIComponent(save) + '/overview', {cache:'no-store'})
+      if (!response.ok) throw Error('Open this novel in Library and try again.')
+      const book = await response.json()
+      if (epoch !== generation) return
+      addExport({id:book.id, slug:save, title:book.titleTranslated || book.titleOriginal})
+      history.replaceState(null,'','/offline.html#exports')
+      parent.href = '/library'
+      parent.querySelector('span').textContent = 'Library'
+      return exportList(true)
+    }
+    if (params.has('exports')) return exportList(true)
+    if (!slug && !deviceStorageAvailable()) return exportList()
+    if (!deviceStorageAvailable()) {
+      status.textContent = 'Download an EPUB and open it in a reading app such as Apple Books.'
+      offerEpub(slug)
+      return
+    }
+    if (save) {
+      status.textContent = 'Preparing your offline copy…'
+      const data = await saveCopy(save)
+      if (epoch !== generation) return
+      loadedBook = data
+      history.replaceState(null,'',locationFor(save))
+      status.textContent = ''
+    }
+    if (slug) {
+      const data = loadedBook?.slug === slug ? loadedBook : await readCopy(slug)
+      if (epoch !== generation) return
+      if (data) {
+        loadedBook = data
+        reader(data, params.get('chapter') || path?.[2])
+        return
+      }
+      status.textContent = 'This novel hasn’t been saved on this device.'
+    }
+    loadedBook = null
+    const books = await savedBooks()
+    if (epoch !== generation) return
+    if (prefersExport() && !books.length) return exportList()
+    shelf(books)
+    try { $('#exports-link').hidden = !epubExports().length } catch { /* Storage is optional for cached copies. */ }
+  } catch (e) {
+    if (epoch !== generation) return
+    status.textContent = saveError(e)
+    if (save) {
+      const retry = el('button','Retry save')
+      retry.onclick = render
+      const open = el('a','Open novel')
+      open.className = 'button'
+      open.href = '/novels/' + encodeURIComponent(save)
+      view.append(retry,open)
+    }
+  }
+}
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
+window.addEventListener('hashchange', render)
+window.addEventListener('pageshow', event => { if (event.persisted && !active) render() })
+window.addEventListener('storage', event => {
+  if (!active && event.key?.startsWith('inkrail-epub-export:')) render()
+})
+render()
+</script>
+</body>
+</html>
