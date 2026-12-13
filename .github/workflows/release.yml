@@ -28,11 +28,28 @@ jobs:
         run: ./scripts/launcher/build.ps1
       - name: Package release
         run: npm run package:windows
+      - name: Archive the application source and verify checksums
+        shell: pwsh
+        working-directory: work/release
+        run: |
+          $version = $env:GITHUB_REF_NAME
+          $archive = "InkrailOpen-$version-windows-x64.zip"
+          $source = "inkrail-open-$version.zip"
+          git -C ../.. archive --format=zip "--prefix=inkrail-open-$version/" "--output=work/release/$source" HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
+          $checksums = foreach ($file in @($archive, $source)) {
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() + '  ' + $file
+          }
+          if ($checksums[0] -cne (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()) { throw 'Windows archive checksum mismatch' }
+          $checksums | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
       - name: Publish GitHub release
-        shell: powershell
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = $env:GITHUB_REF_NAME
           $archive = "work/release/InkrailOpen-$version-windows-x64.zip"
-          gh release create $version $archive "$archive.sha256" --verify-tag --title "Inkrail Open $version" --generate-notes
+          $notes = "docs/releases/$version.md"
+          $options = @('--generate-notes')
+          if (Test-Path -LiteralPath $notes) { $options = @('--notes-file', $notes) }
+          gh release create $version $archive "$archive.sha256" "work/release/inkrail-open-$version.zip" work/release/SHA256SUMS.txt --verify-tag --title "Inkrail Open $version" @options

@@ -35,4 +35,4 @@ The output is a ZIP and a SHA-256 file in `work/release/`. Verify the hash, extr
 
 ## Publish separately
 
-A version tag matching the package version triggers the Windows release workflow. Local builds and packaging leave GitHub unchanged. Review the release notes, licenses and signed source catalog before publishing. Preserve the previous release for upgrades and rollback.
+Add release notes under `docs/releases/<tag>.md`. A version tag matching the package version triggers the Windows release workflow, which publishes the Windows ZIP, source ZIP and checksums. Local builds and packaging leave GitHub unchanged. Review the release notes, licenses and signed source catalog before publishing. Preserve the previous release for upgrades and rollback.
