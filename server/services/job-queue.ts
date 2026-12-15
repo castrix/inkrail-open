@@ -2,6 +2,7 @@ import { finishedJobStates, payloadChapterIds, unfinishedChapterStates, sourceJo
 import { z } from 'zod'
 import type { Prisma, ScrapeJob } from '@prisma/client'
 import prisma from '../lib/prisma'
+import { rememberJobIssue } from './job-log'
 import { sourceList } from './extensions'
 import { workerJobTypes } from '../../shared/utils/download-workers'
 
@@ -83,7 +84,8 @@ export async function resumeJobs(scope: { category: JobCategory } | { id: string
     : { status:{ in:resumableStatuses }, ...('category' in scope ? { type:{ in:categoryTypes(scope.category) } } : {id:scope.id}) }
   const jobs = await prisma.scrapeJob.findMany({
     where,
-    select: { id: true, type: true, status: true, payload: true, total: true, novelId: true, updatedAt: true, novel: { select: { sourceSite: true } } }
+    select: { id: true, type: true, status: true, payload: true, total: true, novelId: true, updatedAt: true,
+      attempts:true, createdAt:true, startedAt:true, progress:true, error:true, novel: { select: { sourceSite: true } } }
   })
   const allowed = await resumePolicy(jobs)
   const eligible = jobs.filter(allowed)
@@ -92,7 +94,7 @@ export async function resumeJobs(scope: { category: JobCategory } | { id: string
   // eligible job in the tab, independent of the current UI page.
   for (let i = 0; i < eligible.length; i += 100) {
     const batch = eligible.slice(i, i + 100)
-    resumed += await prisma.$transaction(async tx => {
+    const resumedIds = await prisma.$transaction(async tx => {
       const groups = new Map<string, JobProgress & { rows: Prisma.ScrapeJobWhereInput[] }>()
       for (const job of batch) {
         const { progress, total } = await savedProgress(tx, job)
@@ -101,15 +103,18 @@ export async function resumeJobs(scope: { category: JobCategory } | { id: string
         group.rows.push({ id: job.id, status: job.status, updatedAt: job.updatedAt })
         groups.set(key, group)
       }
-      let count = 0
+      const ids = new Set<string>()
       for (const { progress, total, rows } of groups.values()) {
-        const changed = await tx.scrapeJob.updateMany({
-          where: { OR: rows }, data: { status: 'PENDING', startedAt: null, completedAt: null, error: null, progress, total }
+        const changed = await tx.scrapeJob.updateManyAndReturn({
+          where: { OR: rows }, select:{ id:true }, data: { status: 'PENDING', startedAt: null, completedAt: null, error: null, progress, total }
         })
-        count += changed.count
+        for (const row of changed) ids.add(row.id)
       }
-      return count
+      return ids
     })
+    // Only archive attempts actually claimed by this resume, outside the DB lock.
+    resumed += resumedIds.size
+    await Promise.all(batch.filter(job => resumedIds.has(job.id)).map(rememberJobIssue))
   }
   return { resumed, skipped: jobs.length - resumed }
 }

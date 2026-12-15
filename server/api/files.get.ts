@@ -1,7 +1,8 @@
 import { relative, resolve, isAbsolute } from 'node:path'
-import { realpath } from 'node:fs/promises'
-import { baiduSettings, downloadEntries } from '~/server/services/baidu-sync'
-import { storedCdnUrl, redirectToBaidu } from '~/server/services/baidu-cdn'
+import { realpath, stat } from 'node:fs/promises'
+import { deliveryFor, deliveryUrl, redirectDownload } from '~/server/services/cloud-delivery'
+import { downloadEntries } from '~/server/services/download-inventory'
+import { storedCdnLinks } from '~/server/services/baidu-cdn'
 import { serveLocalFile } from '~/server/services/reader-media'
 import { dataRoot } from '~/server/services/storage'
 
@@ -29,12 +30,19 @@ export default defineEventHandler(async event => {
     const local = await realpath(resolve(root,folder))
     const key = relative(root,local)
     if (key.startsWith('..') || isAbsolute(key) || key.split(/[\\/]/).join('/') !== folder) throw missing()
-    if ((await baiduSettings()).cdn) return redirectToBaidu(event, await storedCdnUrl(local))
+    const delivery = await deliveryFor(event)
+    if (query.transfer === '1') {
+      if (!delivery.cdn || delivery.provider !== 'baidu') return { file: null }
+      const [links, info] = await Promise.all([storedCdnLinks(local), stat(local)])
+      return { file: { urls: links.slice(0, 2), size: info.size, name: parts.at(-1)! } }
+    }
+    const url = await deliveryUrl(delivery, local, { attachment: true })
+    if (url) return redirectDownload(event, url)
     setHeader(event,'content-disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(parts.at(-1)!))
     return serveLocalFile(event,local,'application/octet-stream')
   }
   const entries = folder ? (await downloadEntries(root,folder)).map(item => ({ name:item.name, directory:item.isDirectory() })) : roots.map(name => ({name,directory:true}))
   entries.sort((a,b) => Number(b.directory)-Number(a.directory) || a.name.localeCompare(b.name,undefined,{numeric:true}))
   const page = Math.max(1,Math.min(Math.ceil(entries.length/100),Number.parseInt(String(query.page || '1'),10) || 1))
-  return { entries:entries.slice((page-1)*100,page*100), page, pages:Math.ceil(entries.length/100) }
+  return { ...await deliveryFor(event), entries:entries.slice((page-1)*100,page*100), page, pages:Math.ceil(entries.length/100) }
 })

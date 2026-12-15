@@ -5,6 +5,7 @@ defineProps<{
   disabled?: boolean
   removeDisabled?: boolean
   queued?: boolean
+  queueLabel?: string
   preparing?: boolean
   recheck?: boolean
   deferIcon?: boolean
@@ -23,8 +24,8 @@ defineEmits<{ download: [event: MouseEvent]; remove: [] }>()
         :disabled="disabled || removeDisabled" @click="$emit('remove')"><ActionIcon v-if="!deferIcon" name="remove" /></button>
       <button v-if="download" type="button" class="download-target"
         :class="[recheck ? 'text-muted' : 'save', { queued: queued || preparing }]" :aria-busy="preparing || undefined"
-        :aria-label="preparing ? 'Preparing · ' + download : queued ? 'Queued · ' + download : download"
-        :title="preparing ? 'Preparing' : queued ? 'Queued' : download"
+        :aria-label="preparing ? 'Preparing · ' + download : queued ? (queueLabel || 'Queued') + ' · ' + download : download"
+        :title="preparing ? 'Preparing' : queued ? (queueLabel || 'Queued') : download"
         :disabled="disabled || queued || preparing" @click="$emit('download', $event)">
         <!-- The idle scheduler already skips disabled buttons. Keep its SVG mounted
              while another row is saving instead of rebuilding every icon twice. -->

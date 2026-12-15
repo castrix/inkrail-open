@@ -19,8 +19,8 @@ export function useNovelLanguage(book: Ref<any>) {
   }, { immediate: true })
   const pending = computed(() => sending.value || ['PENDING', 'RUNNING'].includes(translation.value.status))
   const useID = computed(() => supported.value && (preferences.value[key.value] === 'id' ||
-    (!preferences.value[key.value] && (pending.value || translation.value.status === 'READY'))))
-  const translating = computed(() => useID.value && pending.value)
+    (!preferences.value[key.value] && (pending.value || !!translation.value.result))))
+  const translating = computed(() => useID.value && pending.value && !translation.value.result)
   const display = computed(() => {
     const original = book.value
     const translated = useID.value ? translation.value.result : null
@@ -29,12 +29,12 @@ export function useNovelLanguage(book: Ref<any>) {
   })
   const language = computed(() => ({
     source: source.value, indonesian: useID.value, status: sending.value ? 'PENDING' : translation.value.status,
-    issue: issue.value, pending: pending.value
+    issue: issue.value, pending: pending.value, hasTranslation: !!translation.value.result
   }))
 
   async function selectLanguage(target: 'source' | 'id', event: MouseEvent) {
     preferences.value[key.value] = target
-    if (target !== 'id' || !supported.value || pending.value || translation.value.status === 'READY') return
+    if (target !== 'id' || !supported.value || pending.value || translation.value.status === 'READY' || translation.value.status === 'DISABLED') return
     const current = key.value
     const launch = prepareFlight('workspace', event)
     sending.value = true

@@ -14,6 +14,9 @@ npm test
 npm run test:manga-sync
 npm run test:libraries
 npm run test:downloads
+npm run test:epub
+npm run test:workers
+npm run test:workspace
 npm run build
 npm run test:ui:local
 npm run check:public

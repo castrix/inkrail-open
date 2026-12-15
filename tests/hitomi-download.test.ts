@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ metadata: vi.fn(), update: vi.fn(), transaction: vi.fn() }))
 vi.mock('../server/services/sources', () => ({ fetchSourceMetadata: mocks.metadata }))
-vi.mock('../server/lib/prisma', () => ({ default: { mangaPage: { update: mocks.update }, $transaction: mocks.transaction } }))
+vi.mock('../server/lib/prisma', () => ({ default: { mangaPage: { updateMany: mocks.update }, $transaction: mocks.transaction } }))
 import { refreshHitomiDownloadPages } from '../server/services/hitomi-download'
 
 describe('Hitomi download URL refresh', () => {
@@ -19,8 +19,14 @@ describe('Hitomi download URL refresh', () => {
     await refreshHitomiDownloadPages('123', pages)
     expect(mocks.metadata).toHaveBeenCalledWith('hitomi', '123', { forceRefresh: true })
     expect(mocks.update).toHaveBeenCalledTimes(1)
-    expect(mocks.update).toHaveBeenCalledWith({ where: { id: 'db-two' }, data: { sourceUrl: 'https://a1.example/new/two.avif', thumbnailUrl: 'https://thumb.example/two' } })
+    expect(mocks.update).toHaveBeenCalledWith({ where: { id: 'db-two', downloadStatus: { not: 'COMPLETED' } }, data: { sourceUrl: 'https://a1.example/new/two.avif', thumbnailUrl: 'https://thumb.example/two' } })
     expect(pages[0]?.sourceUrl).toBe('https://a1.example/new/two.avif')
+  })
+  it('does not rewrite an unchanged routing table', async () => {
+    const pages = [{ id: 'db-two', sourcePageId: '2', sourceUrl: 'https://a1.example/new/two.avif', thumbnailUrl: 'https://thumb.example/two' }]
+    await refreshHitomiDownloadPages('123', pages)
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.transaction).not.toHaveBeenCalled()
   })
   it('does not reuse stale URLs when the page is missing from the manifest', async () => {
     await expect(refreshHitomiDownloadPages('123', [{ id: 'missing', sourcePageId: '3', sourceUrl: 'old', thumbnailUrl: null }])).rejects.toThrow('missing from the current gallery manifest')

@@ -1,6 +1,6 @@
 export type AppListener = { port: number, pid: number | null, addresses: string[] }
 
-export function parseListeningPorts(output: string): AppListener[] {
+export function parseListeningPorts(output: string, excludePid?:number): AppListener[] {
   const grouped = new Map<number, { pids: Set<number>, addresses: Set<string> }>()
   for (const raw of output.split(/\r?\n/)) {
     const columns = raw.trim().split(/\s+/)
@@ -16,8 +16,11 @@ export function parseListeningPorts(output: string): AppListener[] {
     if (Number.isInteger(pid) && pid > 0) entry.pids.add(pid)
     grouped.set(port, entry)
   }
+  // A mesh VPN can bind the same port on its own IP. Exclude Inkrail
+  // before collapsing multiple owning processes to an ambiguous PID.
   return [...grouped.entries()]
-    .map(([port, entry]) => ({ port, pid: entry.pids.values().next().value || null, addresses: [...entry.addresses] }))
+    .filter(([,entry]) => !excludePid || !entry.pids.has(excludePid))
+    .map(([port, entry]) => ({ port, pid: entry.pids.size === 1 ? [...entry.pids][0]! : null, addresses: [...entry.addresses] }))
     .sort((a, b) => a.port - b.port)
 }
 

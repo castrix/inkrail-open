@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { validTimezone } from '~/shared/utils/scheduler'
+import { syncTranslates, validTimezone } from '~/shared/utils/scheduler'
 
 // Keep the two deep links on one component so switching lists reuses the same response.
 definePageMeta({ path: '/schedules/:media(novels|manga)?', key: 'daily-sync' })
@@ -30,11 +30,14 @@ const busy = ref('')
 const locked = computed(() => !!busy.value || status.value === 'pending')
 const message = ref('')
 const editError = ref('')
-const changed = computed(() => editing.value && (editing.value.localTime !== time.value || editing.value.timezone !== timezone.value.trim()))
-const timezones = computed(() => {
-  if (typeof Intl.supportedValuesOf !== 'function') return ['UTC', 'Asia/Jakarta']
-  return ['UTC', ...Intl.supportedValuesOf('timeZone')]
-})
+const translate = ref(false)
+const changingMode = ref<{ id: string; translate: boolean } | null>(null)
+function translates(item: Schedule) {
+  return syncTranslates(item.novel.mediaType, !!data.value?.translation, item.translateAfterDownload)
+}
+const timeChanged = computed(() => editing.value && (editing.value.localTime !== time.value || editing.value.timezone !== timezone.value.trim()))
+const modeChanged = computed(() => editing.value && translates(editing.value) !== translate.value)
+const changed = computed(() => timeChanged.value || modeChanged.value)
 
 const formatters = new Map<string, Intl.DateTimeFormat>()
 const title = (item: Schedule) => item.novel.titleTranslated || item.novel.titleOriginal
@@ -61,6 +64,7 @@ function outcome(item: Schedule) {
 function edit(item: Schedule) {
   time.value = item.localTime
   timezone.value = item.timezone
+  translate.value = translates(item)
   editError.value = ''
   removing.value = false
   editing.value = item
@@ -69,17 +73,25 @@ function close() {
   if (!busy.value) editing.value = null
 }
 
-async function update(item: Schedule, changes?: { enabled: boolean } | { localTime: string; timezone: string }) {
+type ScheduleChange = { enabled?: boolean; localTime?: string; timezone?: string; translateAfterDownload?: boolean }
+async function setMode(item: Schedule, value: boolean) {
+  if (locked.value || value === translates(item)) return
+  changingMode.value = { id: item.id, translate: value }
+  try { await update(item, { translateAfterDownload: value }) }
+  finally { changingMode.value = null }
+}
+async function update(item: Schedule, changes?: ScheduleChange) {
   if (busy.value) return
   busy.value = item.id
   message.value = editError.value = ''
   try {
     const path = '/api/schedules/' + encodeURIComponent(item.id)
     if (changes) {
-      const result = await $fetch<Pick<Schedule, 'enabled' | 'localTime' | 'timezone' | 'nextRunAt'>>(path, { method: 'PATCH', body: changes })
+      const result = await $fetch<Pick<Schedule,'enabled' | 'localTime' | 'timezone' | 'nextRunAt' | 'translateAfterDownload'>>(path, { method: 'PATCH', body: changes })
       // Keep the row under the user's finger until the next refresh.
       Object.assign(item, {
-        enabled: result.enabled, localTime: result.localTime, timezone: result.timezone, nextRunAt: result.nextRunAt
+        enabled: result.enabled, localTime: result.localTime, timezone: result.timezone, nextRunAt: result.nextRunAt,
+        translateAfterDownload: result.translateAfterDownload
       })
       message.value = 'enabled' in changes
         ? (item.enabled ? 'Daily sync resumed for ' : 'Daily sync paused for ') + title(item) + '.'
@@ -102,7 +114,10 @@ function save() {
     editError.value = 'Choose a time zone such as Asia/Jakarta.'
     return
   }
-  return update(editing.value, { localTime: time.value, timezone: timezone.value.trim() })
+  return update(editing.value, {
+    ...(timeChanged.value ? { localTime: time.value, timezone: timezone.value.trim() } : {}),
+    ...(modeChanged.value ? { translateAfterDownload: translate.value } : {})
+  })
 }
 // Fragments never reach the server. Apply the highlight after hydration.
 const highlighted = ref('')
@@ -119,7 +134,7 @@ watch(section, () => { editing.value = null; message.value = '' })
 </script>
 
 <template>
-  <div class="sync-page mx-auto max-w-3xl">
+  <div class="sync-page mx-auto max-w-3xl" :class="{ novels: section.media === 'NOVEL' }">
     <div class="shelf-title">
       <h1>Daily sync</h1>
       <div class="tools">
@@ -145,6 +160,7 @@ watch(section, () => { editing.value = null; message.value = '' })
       <div class="list-heading"><i class="placeholder" /></div>
       <div v-for="i in 5" :key="i" class="sync-row" aria-hidden="true">
         <i class="placeholder" /><div><i class="placeholder" /><i class="placeholder" /></div>
+        <i v-if="section.media === 'NOVEL'" class="placeholder row-mode" />
         <i class="placeholder" />
       </div>
     </div>
@@ -171,6 +187,10 @@ watch(section, () => { editing.value = null; message.value = '' })
           </p>
           <p v-if="!zone">{{ item.timezone }}</p>
         </NuxtLink>
+        <DailySyncMode v-if="section.media === 'NOVEL'" class="row-mode" compact
+          :label="'Sync mode for ' + title(item)" :available="!!data?.translation" :disabled="locked"
+          :model-value="changingMode?.id === item.id ? changingMode.translate : translates(item)"
+          :saving="changingMode?.id === item.id" @update:model-value="setMode(item, $event)" />
         <label class="switch">
           <input type="checkbox" role="switch" :aria-label="(item.enabled ? 'Pause ' : 'Resume ') + title(item)"
             :checked="item.enabled" :disabled="locked" @click.prevent="update(item, { enabled: !item.enabled })" />
@@ -179,12 +199,12 @@ watch(section, () => { editing.value = null; message.value = '' })
           :disabled="locked" @click="edit(item)"><ActionIcon name="more" /></button>
       </article>
       <p class="explain">{{ section.media === 'MANGA' ? 'New chapters download automatically.'
-        : data?.translation ? 'New chapters download and translate automatically.' : 'New chapters download automatically. Translation is off.' }}</p>
+        : data?.translation ? 'Mode changes apply to new chapters at the next check.' : 'New chapters download automatically. Translation is off on this host.' }}</p>
     </template>
     <div v-else-if="data" class="sync-empty">
       <ActionIcon name="calendar" />
       <h2>No {{ section.media === 'MANGA' ? 'manga' : 'novels' }} scheduled</h2>
-      <p>Open {{ section.media === 'MANGA' ? 'a manga with chapters' : 'a novel' }} in your library and tap <strong>{{ section.media === 'MANGA' ? 'Schedule daily sync' : 'Daily sync' }}</strong>. The first check runs tomorrow at 06:00 in your time zone.</p>
+      <p>Open {{ section.media === 'MANGA' ? 'a manga with chapters' : 'a novel' }} in your library and tap <strong>{{ section.media === 'MANGA' ? 'Schedule daily sync' : 'Daily sync' }}</strong>. The first check runs tomorrow{{ section.media === 'MANGA' ? ' at 06:00 in your time zone' : ' at the time you choose' }}.</p>
       <NuxtLink :to="fromLibrary" class="btn btn-primary"><ActionIcon name="library" />Open library</NuxtLink>
     </div>
 
@@ -209,14 +229,11 @@ watch(section, () => { editing.value = null; message.value = '' })
           <p v-if="editing.lastStatus === 'SUCCESS' && editing.result">
             {{ editing.result.added }} new · {{ editing.result.queued }} {{ section.media === 'MANGA' ? 'pages' : 'chapters' }} queued{{ editing.result.translateAfterDownload ? ' for download and translation' : ' for download' }} · {{ editing.result.total }} chapters
           </p>
-          <p v-else :class="editing.lastStatus">{{ outcome(editing) }}</p>
-          <div class="fields">
-            <label>Daily time<input v-model="time" type="time" class="field" required /></label>
-            <label>Time zone<input v-model="timezone" class="field" list="sync-timezones" enterkeyhint="done" required
-              autocomplete="off" autocapitalize="off" :spellcheck="false" placeholder="Asia/Jakarta" /></label>
-            <datalist id="sync-timezones"><option v-for="tz in timezones" :key="tz" :value="tz" /></datalist>
-          </div>
-          <p>{{ editing.enabled ? 'Changes take effect tomorrow in the selected time zone.' : 'Saving changes keeps this schedule paused.' }}</p>
+          <p v-else-if="editing.lastStatus !== 'NOT_RUN'" :class="editing.lastStatus">{{ outcome(editing) }}</p>
+          <DailySyncFields v-model:time="time" v-model:timezone="timezone" v-model:translate="translate"
+            :novel="editing.novel.mediaType === 'NOVEL'" :available="!!data?.translation" :disabled="locked" />
+          <p>{{ !editing.enabled ? 'Saving changes keeps this schedule paused.' : timeChanged
+            ? 'The new time takes effect tomorrow.' : 'Changes apply at the next check.' }}</p>
           <p v-if="editError" role="alert">{{ editError }}</p>
           <div class="actions">
             <button type="button" class="btn btn-danger" :disabled="locked" @click="removing = true; editError = ''"><ActionIcon name="remove" />Remove</button>
@@ -283,9 +300,16 @@ watch(section, () => { editing.value = null; message.value = '' })
 .sync-edit dl { display:grid; grid-template-columns:1fr auto; gap:4px 8px; font-size:.8125rem; margin-top:12px; }
 .sync-edit dt { color:var(--muted); }
 .sync-edit dd { text-align:right; }
-.fields { display:grid; grid-template-columns:7.5rem minmax(0,1fr); gap:10px; margin-top:18px; }
-.fields :is(label,input) { min-width:0; }
-.fields input.field { display:block; margin-top:5px; background:var(--bg); height:44px; min-height:44px; padding:5px 9px; font-size:16px; }
+.novels .sync-row {
+  grid-template-areas:"time title toggle edit" "time mode toggle edit";
+  grid-template-rows:minmax(48px,auto) 44px;
+}
+.novels .when, .novels .sync-loading .sync-row > i:first-child { grid-area:time; }
+.novels .sync-copy, .novels .sync-loading .sync-row > div { grid-area:title; padding-block:7px 0; }
+.novels .switch, .novels .sync-loading .sync-row > i:last-child { grid-area:toggle; }
+.novels .edit { grid-area:edit; }
+.row-mode { grid-area:mode; margin-inline-start:12px; }
+.novels .sync-loading .sync-row > i.row-mode { width:min(78%,10rem); height:.85rem; }
 .actions { margin-top:18px; gap:10px; justify-content:space-between; }
 .actions .btn { min-height:44px; }
 .placeholder { display:block; width:78%; height:.875rem; border-radius:6px; background:var(--panel-soft); }
@@ -299,12 +323,19 @@ watch(section, () => { editing.value = null; message.value = '' })
   .sync-row { grid-template-columns:3.25rem minmax(0,1fr) 44px 44px; }
   .sync-copy { padding-left:7px; }
   .sync-copy p span + span { display:none; }
-  .fields { grid-template-columns:100%; }
+  .row-mode { margin-inline-start:7px; }
   .actions { flex-wrap:wrap; }
 }
 @media(min-width:640px) {
   .sync-row { margin-right:0; grid-template-columns:4.25rem minmax(0,1fr) 66px 48px; }
   .sync-copy { padding-inline:18px; }
+  .novels .sync-row {
+    grid-template-columns:4.25rem minmax(0,1fr) 11.5rem 66px 48px;
+    grid-template-areas:"time title mode toggle edit";
+    grid-template-rows:auto;
+  }
+  .novels .sync-copy, .novels .sync-loading .sync-row > div { padding-block:10px; }
+  .row-mode { margin-inline-start:0; }
   .sync-copy h2 { font-size:1rem; }
   .sync-tabs, .shelf-title { margin-bottom:10px; }
 }

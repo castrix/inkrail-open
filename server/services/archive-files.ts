@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { extname, isAbsolute, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
+import { imageContentType } from '../utils/image-format'
 import { dataRoot } from './storage'
 import { readerMedia } from '../../shared/utils/reader-media'
 
@@ -77,8 +78,6 @@ export async function readStoredImage(stored: string) {
     return { body: await videoThumbnail(stored), contentType: 'image/jpeg' }
   }
   if (archived && (!imageEntry(value.entry) || /[\r\n\0]/.test(value.entry))) throw new Error('Invalid archive image')
-  const extension = extname(archived ? value.entry : path).toLowerCase()
-  const contentType = ({ '.png': 'image/png', '.webp': 'image/webp', '.avif': 'image/avif', '.gif': 'image/gif' } as Record<string, string>)[extension] || 'image/jpeg'
   const body = archived ? await archiveCommand(['x', '-so', '-spd', '-p', '--', path, value.entry], MAX_IMAGE) : await (await import('node:fs/promises')).readFile(path)
-  return { body, contentType }
+  return { body, contentType: imageContentType(body, archived ? value.entry : path) }
 }

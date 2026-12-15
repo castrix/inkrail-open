@@ -10,7 +10,11 @@ export function cachedSummary(source: string, id: string) {
 
 export function sourceSummary(source: string, id: string) {
   return cachedSourceSearch(summaryKey(source, id), async () => {
-    const metadata = await cachedSourceSearch(`metadata:${source}:${sourceRevision(source)}:${id}`, () => invokeSource(source, 'metadata', { id }))
+    const key = `metadata:${source}:${sourceRevision(source)}:${id}`
+    // Keep card responses out of the full metadata cache.
+    const metadata = source === 'hitomi'
+      ? freshSourceSearch(key) || await invokeSource(source, 'metadata', { id, summaryOnly:true })
+      : await cachedSourceSearch(key, () => invokeSource(source, 'metadata', { id }))
     return {
       sourceNovelId: metadata.sourceNovelId,
       sourceUrl: metadata.sourceUrl || null,

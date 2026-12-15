@@ -21,8 +21,8 @@ export function parseMangaChapters(raw: unknown, pages: Array<{ sourcePageId: st
   return chapters.sort((a, b) => a.position - b.position)
 }
 
-// Only the trusted bridge can supply a chapter without an up-front page list.
-// Native source manifests still require complete, unique page references.
+// The bridge and sources declaring chapterPages can defer a page list.
+// A deferred directory contains unique numeric IDs and no page references.
 export function parseDeferredChapters(raw: unknown) {
   const chapters = z.array(chapterSchema.extend({
     sourceChapterId: z.string().regex(extensionReference), sourcePageIds: z.array(z.string()).length(0)

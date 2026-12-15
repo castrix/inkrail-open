@@ -19,13 +19,14 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' preserves the or
     page.setDefaultTimeout(8500)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    let status = 'PENDING', posts = 0
+    let status = 'PENDING', posts = 0, translation, updated = result
     await page.route('**/api/**', async route => {
       const req = route.request()
       const path = new URL(req.url()).pathname
       const send = json => route.fulfill({ json })
       if (req.resourceType() === 'image') return route.fulfill({ path: 'public/dusk-rail.webp', contentType: 'image/webp' })
-      if (path.endsWith('/overview')) return send(original)
+      if (path.endsWith('/overview')) return send(translation
+        ? { ...original, sourceNovelId: 'synced', metadataTranslation:translation } : original)
       if (path.includes('/books/')) {
         const english = path.endsWith('/en')
         return send({ ...original, titleOriginal: english ? 'Night Train' : result.title, sourceLanguage: english ? 'en' : 'id',
@@ -33,8 +34,8 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' preserves the or
       }
       if (path.endsWith('/chapters')) return send({ items: [], page: 1, pageCount: 1, total: 0, directoryCount: 0, localCount: 0 })
       if (path.endsWith('/novel-language')) {
-        if (req.method() === 'POST') { posts++; return send({ status: 'PENDING' }) }
-        return send({ status, result: status === 'READY' ? result : undefined })
+        if (req.method() === 'POST') { posts++; return send({ status: 'PENDING', result: translation?.result }) }
+        return send({ status, result: status === 'READY' ? updated : translation?.result })
       }
       if (path.endsWith('/features')) return send({ translation: true })
       if (path.endsWith('/worker-count')) return send(0)
@@ -87,6 +88,32 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' preserves the or
     await go('/sources/example/books/id')
     await title.filter({ hasText: result.title }).waitFor()
     assert.equal(await button('ID').count(), 0)
+    // A revision of an already-translated title keeps the last ID version
+    // available throughout refresh, failure, retry and language switches.
+    translation = { status:'RUNNING', result }
+    status = 'RUNNING'
+    await go('/novels/synced')
+    await page.getByText('Updating…', { exact:true }).waitFor()
+    assert.equal(await button('ID').getAttribute('aria-pressed'), 'true')
+    assert.equal(await title.textContent(), result.title)
+    assert.equal(await page.locator('.synopsis').textContent(), result.description)
+    assert.equal(await page.locator('.translation-pending').count(), 0)
+    await button('ZH').click()
+    assert.equal(await title.textContent(), original.titleOriginal)
+    await button('ID').click()
+    assert.equal(await title.textContent(), result.title)
+    assert.equal(posts, 3)
+    status = 'FAILED'
+    await page.getByText('Failed · Tap ID to retry').waitFor()
+    assert.equal(await title.textContent(), result.title)
+    updated = { ...result, description:'Sinopsis baru.' }
+    status = 'READY'
+    await button('ID').click()
+    await page.getByText('Updating…', { exact:true }).waitFor()
+    assert.equal(await title.textContent(), result.title)
+    await page.locator('.synopsis').filter({ hasText:updated.description }).waitFor()
+    assert.equal(posts, 4)
+    assert.equal(await button('ID').getAttribute('aria-pressed'), 'true')
     assert.deepEqual(errors, [])
   } finally { await browser.close() }
 })

@@ -15,6 +15,18 @@ describe('app listener discovery', () => {
     ])
   })
 
+  it('keeps the host out of discovery when a VPN also owns its port', () => {
+    const sample = [
+      'TCP 0.0.0.0:4010 0.0.0.0:0 LISTENING 100',
+      'TCP 100.64.0.10:4010 0.0.0.0:0 LISTENING 200',
+      'TCP 100.64.0.10:8080 0.0.0.0:0 LISTENING 200',
+      'TCP 0.0.0.0:8080 0.0.0.0:0 LISTENING 300'
+    ].join('\n')
+    expect(parseListeningPorts(sample,100)).toEqual([
+      {port:8080,pid:null,addresses:['100.64.0.10','0.0.0.0']}
+    ])
+  })
+
   it('takes names from the service without assigning a preset by port', () => {
     expect(identifyWebApp(32400).name).toBe('Web service on 32400')
     expect(identifyWebApp(43210, 'Example Notes').name).toBe('Example Notes')

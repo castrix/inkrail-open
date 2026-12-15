@@ -18,8 +18,8 @@
     "test:manga-sync": "node --import tsx --test tests/manga-sync.mjs",
     "test:libraries": "node --import tsx --test tests/library-lifecycle.mjs",
     "test:workspace": "node --test tests/workspace-lifecycle.mjs",
-    "test:workers": "node --import tsx --test tests/worker-pool.mjs",
-    "test:downloads": "node --import tsx --test tests/download-lifecycle.mjs tests/torrent-lifecycle.mjs",
+    "test:workers": "node --import tsx --test tests/worker-pool.mjs tests/job-cancellation.mjs tests/metadata-sync.mjs",
+    "test:downloads": "node --import tsx --test tests/download-lifecycle.mjs tests/torrent-lifecycle.mjs tests/native-downloads.mjs",
     "docs:capture": "node scripts/capture-demo.mjs",
     "test:ui:local": "node tests/run-browser.mjs",
     "test:ui": "node --test --test-concurrency=1 tests/*.browser.mjs",
@@ -32,13 +32,18 @@
     "typecheck": "nuxt typecheck",
     "test:adapter": "node --import tsx --test tests/tachiyomi-adapter.mjs",
     "test:extensions": "node --test tests/extensions.test.mjs",
-    "check:public": "node scripts/check-public.mjs"
+    "check:public": "node scripts/check-public.mjs",
+    "build:baidu": "node scripts/build-baidu.mjs",
+    "r2:sync": "node --env-file=.env --import tsx scripts/r2-sync.ts",
+    "r2:verify": "node --env-file=.env --import tsx scripts/r2-verify.ts",
+    "test:epub": "node --import tsx --test tests/epub-exports.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
     "@prisma/client": "^6.19.0",
     "@zip.js/zip.js": "^2.25.0",
     "7zip-bin": "^5.2.0",
+    "aws4fetch": "1.0.20",
     "bcryptjs": "^3.0.2",
     "cheerio": "^1.1.2",
     "ffmpeg-static": "^5.3.0",
@@ -57,10 +62,11 @@
     "tailwindcss": "^3.4.17",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",
+    "uqr": "0.1.3",
     "vitest": "^4.1.12",
     "vue-tsc": "^3.3.11"
   },
-  "version": "0.2.0",
+  "version": "1.0.0",
   "license": "MIT",
   "engines": {
     "node": ">=24"

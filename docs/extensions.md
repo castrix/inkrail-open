@@ -13,6 +13,8 @@ Export a default object with `metadata` and every declared capability method. Re
 
 Source metadata may include `mangaChapters` as an ordered array of `{ sourceChapterId, titleOriginal, position, sourcePageIds }`. Chapter page IDs reference the existing `pages` list, with no duplicates or missing pages. Sources without this field keep the page-based reader. MangaDex exposes this directory on its source book page for chapter reading, previous/next navigation, and individual chapter downloads. Existing library readers and saved page IDs remain supported without a database migration.
 
+For a manga edition without hosted pages, return its normal title metadata, empty `pages` and `mangaChapters` arrays, and an optional `mangaAvailability` object. Use `editions` for other readable versions (`{ language, sourceNovelId }`) and `externalChapters` for publisher releases (`{ titleOriginal, url }` in reading order). Both arrays can be empty. Publisher links must use HTTPS and contain no credentials. Inkrail opens these links in a browser and keeps them out of the download queue. A failed chapter request should still report an error so readers can retry.
+
 ## Torrent fallback
 
 A gallery source can declare `torrentFallback` alongside `torrent` and `asset`. This opts the source into handling unavailable torrent workers, unreachable clients and stalled downloads. When the client is ready, Inkrail calls `torrent` with `allowImageFallback` and any saved `previousSeeds`. The source may return a torrent or request pages with `{ fallback: 'pages', reason: 'zero-seeds' | 'no-torrent' }`. Keep access errors distinct so the user can resume after verification.

@@ -1,3 +1,4 @@
+import { beginJob, checkCancellation, finishCancellation } from './job-cancellation'
 import { jobFailure } from './job-error'
 import type { TorrentFallbackReason } from '../../extensions/sdk'
 import { galleryImageJob, supportsTorrentFallback } from './torrent-fallback'
@@ -145,6 +146,7 @@ async function waitForTorrent(jobId: string, hash: string, canFallback: boolean)
   let missingChecks = 0
   let stalledSince = 0
   while (true) {
+    await checkCancellation(jobId)
     const info = await torrentInfo(hash)
     if (!info) {
       if (++missingChecks >= 15) throw new TorrentUnavailable('torrent-client-unavailable', 'qBittorrent did not register the selected torrent')
@@ -181,6 +183,7 @@ async function indexTorrent(jobId: string, info: QbtTorrent, novel: Awaited<Retu
   const permanentRoot = resolve(dataRoot(), 'torrents', info.hash.toLowerCase())
   await mkdir(permanentRoot, { recursive: true })
   for (const file of files.sort((a, b) => naturalOrder(a.name, b.name))) {
+    if (entries.length % 16 === 0) await checkCancellation(jobId)
     const sourcePath = safeTorrentFile(info.save_path, file.name)
     if (!await stat(sourcePath).then(value => value.isFile(), () => false)) throw new Error(`Downloaded torrent file is missing: ${file.name}`)
     if (imageEntry(file.name)) {
@@ -200,6 +203,7 @@ async function indexTorrent(jobId: string, info: QbtTorrent, novel: Awaited<Retu
   entries.sort((a, b) => naturalOrder(a.sourcePageId, b.sourcePageId))
   const records: Array<{ novelId: string, sourcePageId: string, sourceUrl: string, position: number, imagePath: string, downloadStatus: string, downloadedAt: Date }> = []
   for (const [index, entry] of entries.entries()) {
+    if (index % 16 === 0) await checkCancellation(jobId)
     let imagePath = entry.imagePath
     if (!imagePath.startsWith('archive:')) {
       const page = { position: index + 1, sourceUrl: entry.sourceUrl }
@@ -214,7 +218,7 @@ async function indexTorrent(jobId: string, info: QbtTorrent, novel: Awaited<Retu
     await tx.mangaPage.deleteMany({ where: { novelId: novel.id } })
     await tx.mangaPage.createMany({ data: records })
     await tx.novel.update({ where: { id: novel.id }, data: { coverPath: novel.coverPath || records[0]!.imagePath, wordCountLabel: `${records.length} pages`, sourceStatus: 'COMPLETED', lastScrapedAt: new Date() } })
-    await tx.scrapeJob.update({ where: { id: jobId }, data: { progress: records.length, total: records.length, status: 'COMPLETED', completedAt: new Date(), error: null } })
+    await tx.scrapeJob.update({ where: { id: jobId, status:'RUNNING' }, data: { progress: records.length, total: records.length, status: 'COMPLETED', completedAt: new Date(), error: null } })
   }, { timeout: 60_000 })
 }
 
@@ -252,7 +256,8 @@ async function selectTorrent(payload: z.infer<typeof payloadSchema>, canFallback
 }
 
 export async function processTorrentDownloadJob(jobId: string, manifest: { capabilities?: string[] } = {}) {
-  const job = await prisma.scrapeJob.update({ where: { id: jobId }, data: { status: 'RUNNING', startedAt: new Date(), attempts: { increment: 1 }, error: null } })
+  const job = await beginJob(jobId)
+  if (!job) return
   const canFallback = supportsTorrentFallback(manifest)
   try {
     if (!job.novelId || !job.payload) throw new Error('Torrent download job is incomplete')
@@ -265,10 +270,12 @@ export async function processTorrentDownloadJob(jobId: string, manifest: { capab
     const hash = torrentInfoHash(bytes)
     const savePath = resolve(dataRoot(), 'torrents', hash)
     await mkdir(savePath, { recursive: true })
+    await checkCancellation(jobId)
     await addTorrent(bytes, hash, savePath)
     await prisma.scrapeJob.update({ where: { id: jobId }, data: { payload: JSON.stringify({ ...payload, torrent: { hash, name: selected.name, seeds: selected.seeds, sourceUrl: selected.sourceUrl } }) } })
     await indexTorrent(jobId, await waitForTorrent(jobId, hash, canFallback), novel)
   } catch (error) {
+    if (await finishCancellation(jobId)) return
     if (canFallback && error instanceof TorrentUnavailable) {
       await prisma.scrapeJob.updateMany({
         where: { id: jobId, type: 'DOWNLOAD_TORRENT', status: 'RUNNING' },
@@ -276,7 +283,7 @@ export async function processTorrentDownloadJob(jobId: string, manifest: { capab
       })
       return
     }
-    await prisma.scrapeJob.update({ where: { id: jobId }, data: jobFailure(error) })
+    await prisma.scrapeJob.updateMany({ where: { id: jobId, status:'RUNNING' }, data: jobFailure(error) })
     throw error
   }
 }

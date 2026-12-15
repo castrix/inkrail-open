@@ -16,7 +16,7 @@ const novel = {
 }
 for (const engine of [webkit, chromium]) {
   test(engine.name() + ' reopens saved novels after browser shutdown without a server', async () => {
-    const assets = new Map(await Promise.all(['/offline.html', '/offline-books.js', '/offline.css', '/archive-worker.js'].map(async path =>
+    const assets = new Map(await Promise.all(['/offline.html', '/offline-books.js', '/offline-exports.js', '/offline.css', '/archive-worker.js'].map(async path =>
       [path, await readFile(new URL('../public' + path, import.meta.url))])))
     let online = true, complete = false
     const server = createServer((req, res) => {
@@ -48,7 +48,7 @@ for (const engine of [webkit, chromium]) {
       assert.match(await page.locator('ol').innerText(), /Save offline/)
       // Seed a real v1-shaped cache record and reading position before installing the new shell.
       await page.evaluate(async book => {
-        for (const version of ['v1','v2']) {
+        for (const version of ['v1','v2','v3']) {
           await (await caches.open('inkrail-offline-shell-' + version)).put('/offline.html', new Response('old shell'))
         }
         await (await caches.open('inkrail-saved-novels-v1')).put('/__saved_novels__/' + book.slug,
@@ -68,7 +68,7 @@ for (const engine of [webkit, chromium]) {
       await page.getByRole('heading', {name:'Departure'}).waitFor()
       await page.waitForFunction(async () => {
         const keys = await caches.keys()
-        return keys.includes('inkrail-offline-shell-v3') && !keys.some(key => /^inkrail-offline-shell-v[12]$/.test(key))
+        return keys.includes('inkrail-offline-shell-v4') && !keys.some(key => /^inkrail-offline-shell-v[123]$/.test(key))
       })
       assert.equal(await page.getByRole('button', {name:'Previous chapter'}).isDisabled(),true)
       online = false

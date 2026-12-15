@@ -34,7 +34,7 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' repeats idle hin
       // Keep the header on its own long enough to play its first cue.
       if (path.includes('/books/')) {
         await new Promise(resolve => setTimeout(resolve, 1650))
-        return send(gallery)
+        return send(path.endsWith('/pending') ? { ...gallery, sourceNovelId: 'pending', activity: { busy: true } } : gallery)
       }
       if (path === '/api/browse') return send(summary)
       if (path === '/api/browse/catalog') return send(catalog)
@@ -92,8 +92,9 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' repeats idle hin
     const ready = await p.evaluate(() => window.titleReady)
     const box = await arrow.boundingBox()
     const count = await p.locator('.download-count').boundingBox()
-    assert.equal(await p.locator('button.queued').count(), 1)
-    assert.equal(await p.locator('button.queued svg[data-hint]').count(), 0)
+    // A stale page status alone must not disable retries after the job has stopped.
+    assert.equal(await p.locator('button.queued').count(), 0)
+    assert.equal(await p.getByRole('button', { name: 'Download page 2', exact: true }).isEnabled(), true)
     await seen('Download')
     const wait = Math.round((await history()).find(h => h.label === 'Download').start - ready)
     assert.ok(wait >= 450 && wait < 900, 'a late title must get the next idle cue within 900 ms')
@@ -178,6 +179,12 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' repeats idle hin
     const ripples = await p.evaluate(() => [...window.ripples].sort())
     assert.deepEqual(ripples, ['bookmark', 'down', 'download', 'filter', 'language', 'more', 'pin', 'plus'])
     assert.equal(await p.locator('svg:not([data-hint]) circle > animate[begin]').count(), 0)
+    await go('/sources/example/books/pending')
+    const queued = p.getByRole('button', { name: 'Queued · Download page 2', exact: true })
+    await queued.waitFor()
+    assert.equal(await queued.isDisabled(), true)
+    assert.equal(await queued.locator('svg[data-hint]').count(), 0)
+    assert.equal(await p.getByRole('link', { name: 'Downloading, open workspace' }).getAttribute('href'), '/admin')
     assert.deepEqual(errors, [])
   } finally { await browser.close() }
 })

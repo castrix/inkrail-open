@@ -28,6 +28,8 @@ function clearRepository() {
 const searchField = ref<HTMLInputElement>()
 const filters = ref(false), languages = ref(false)
 const format = useState('browse-format', () => 'all')
+const formats = computed(() => summary.value?.sources.some(item => item.mediaType === 'FORUM') || format.value === 'FORUM'
+  ? ['all', 'NOVEL', 'MANGA', 'FORUM'] : ['all', 'NOVEL', 'MANGA'])
 const catalog = shallowRef<BrowseCatalog>()
 const availableRows = shallowRef<BrowseItem[]>([])
 const loading = ref(props.tab === 'extensions'), catalogError = ref('')
@@ -120,7 +122,7 @@ async function fetchPage(more = false) {
   catalogError.value = ''
   const page = more ? (catalog.value?.page || 1) + 1 : 1
   try {
-    const result = await $fetch<BrowseCatalog>('/api/browse/catalog', {
+    const result: BrowseCatalog = await $fetch('/api/browse/catalog', {
       query: { page, repo: repoId.value || undefined, q: props.tab === 'extensions' ? query.value.trim() : '', languages: options.value.languages.join(','), adult: adult.value ? '1' : '0' },
       signal: controller.signal, retry: 0
     })
@@ -275,7 +277,7 @@ async function updateAll() {
     <BrowseLanguages v-if="languages" :languages="choices" :selected="options.languages" :pending="loading && !catalog" @apply="applyLanguages" @close="languages = false" />
     <AppDialog v-if="filters" class="browse-dialog" title="Source filters" @close="filters = false">
       <div class="browse-types">
-        <button v-for="type in ['all', 'NOVEL', 'MANGA']" :key="type" :aria-pressed="format === type" @click="format = type">{{ type === 'all' ? 'All' : type === 'NOVEL' ? 'Novels' : 'Manga' }}</button>
+        <button v-for="type in formats" :key="type" :aria-pressed="format === type" @click="format = type">{{ type === 'all' ? 'All' : type === 'NOVEL' ? 'Novels' : type === 'FORUM' ? 'Forums' : 'Manga' }}</button>
       </div>
       <label class="language-row"><span>Show adult sources</span><input v-model="adult" type="checkbox" role="switch" /></label>
       <div class="dialog-actions"><button class="browse-link" @click="filters = false">Done</button></div>

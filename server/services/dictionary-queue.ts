@@ -8,7 +8,7 @@ export function dictionaryScanCurrent(chapter: { sourceHash: string | null, ency
   return chapter.encyclopediaScan?.status === 'COMPLETED' && chapter.encyclopediaScan.sourceHash === chapter.sourceHash && (!upgradeIdentity || chapter.encyclopediaScan.identityVersion >= 2)
 }
 
-export async function queueEncyclopediaScans(novelId: string, chapterIds?: string[], options: { retryFailed?: boolean, upgradeIdentity?: boolean } = {}) {
+export async function queueEncyclopediaScans(novelId: string, chapterIds?: string[], options: { retryFailed?: boolean, upgradeIdentity?: boolean, requirePending?: boolean } = {}) {
   const chapters = await prisma.chapter.findMany({
     where: { novelId, kind: { not: 'ANNOUNCEMENT' }, scrapeStatus: 'COMPLETED', sourcePath: { not: null }, sourceHash: { not: null }, ...(chapterIds?.length ? { id: { in: chapterIds } } : {}) },
     include: { encyclopediaScan: true }, orderBy: { position: 'asc' }
@@ -21,6 +21,10 @@ export async function queueEncyclopediaScans(novelId: string, chapterIds?: strin
     const created = await prisma.$transaction(async tx => {
       const existing = await tx.scrapeJob.findFirst({ where: { type: 'EXTRACT_ENTITIES', payload: chapter.id, status: { in: ['PENDING', 'RUNNING', 'CANCEL_REQUESTED'] } } })
       if (existing) return false
+      // A cancellation may have paused the dependent since the scheduler's read.
+      if (options.requirePending && !await tx.scrapeJob.findFirst({
+        where:{novelId,payload:chapter.id,type:{in:DICTIONARY_DEPENDENTS},status:'PENDING'},select:{id:true}
+      })) return false
       await tx.encyclopediaScan.upsert({
         where: { chapterId: chapter.id },
         create: { chapterId: chapter.id, sourceHash: chapter.sourceHash!, status: 'PENDING' },
@@ -41,7 +45,7 @@ export async function ensureNovelDictionaryReady(novelId: string, chapterIds?: s
   })
   const active = await prisma.scrapeJob.count({ where: { novelId, ...(chapterIds?.length ? { payload: { in: chapterIds } } : {}), type: 'EXTRACT_ENTITIES', status: { in: ['PENDING', 'RUNNING', 'CANCEL_REQUESTED'] } } })
   if (!active && chapters.every(chapter => dictionaryScanCurrent(chapter))) return true
-  await queueEncyclopediaScans(novelId, chapterIds, { retryFailed: false })
+  await queueEncyclopediaScans(novelId, chapterIds, { retryFailed: false, requirePending:true })
   return false
 }
 

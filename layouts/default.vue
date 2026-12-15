@@ -69,6 +69,7 @@ function returnToTop(event: MouseEvent, path: string) {
   scroller?.scrollTo({ top: 0, behavior: 'instant' })
 }
 function selected(path: string) {
+  if (path === '/settings' && route.path === '/cloud-backup') return true
   if (path === '/sources' && ['/extensions', '/migrate', '/extension-settings', '/repositories'].includes(route.path)) return true
   if (path === '/library' && /^\/(novels|manga)\//.test(route.path)) return true
   return route.path === path || route.path.startsWith(path + '/')
@@ -119,7 +120,9 @@ async function logout() {
         <button @click="logout"><NavPortrait name="lock" />Lock Inkrail</button>
       </nav>
     </AppDialog>
-    <component :is="reader ? 'div' : 'main'" :key="framed ? 'workspace' : 'standalone'" id="main-content" tabindex="-1"><slot /></component>
+    <!-- Changing this element or its key remounts the incoming page and
+         cancels its in-flight request when the reader hides the navigation. -->
+    <main id="main-content" tabindex="-1"><slot /></main>
   </div>
 </template>
 

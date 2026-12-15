@@ -10,8 +10,8 @@ export default defineEventHandler((event) => {
     return
   }
   const bypass = useRuntimeConfig().authBypass && !path.startsWith('/api/extensions')
-  const protectedMutation = /^\/api\/(?:libraries|apps)(?:\/|$)/.test(path) || /^\/api\/(?:jobs\/(?:resume-all|[^/]+\/resume)|browser\/sessions|sources\/[^/]+\/(?:browser|resolve|resume)|manga\/[^/]+\/sync|novels\/import)\/?$/.test(path)
-  if (bypass && !protectedMutation && !['/api/jobs/workers', '/api/novel-language', '/api/manga/downloads', '/api/novels/downloads', '/api/browse/migrate'].includes(path)) return
+  const protectedMutation = /^\/api\/settings\/cloud(?:\/|$)/.test(path) || /^\/api\/libraries(?:\/|$)/.test(path) || /^\/api\/(?:jobs\/(?:cancel|resume-all|[^/]+\/resume)|translations\/cancel|browser\/sessions|sources\/[^/]+\/(?:browser|resolve|resume)|manga\/[^/]+\/sync|novels\/import|library\/epub-exports)\/?$/.test(path)
+  if (bypass && !path.startsWith('/api/apps') && !protectedMutation && !['/api/settings/cloud', '/api/speedtest/cdn', '/api/downloads/baidu', '/api/jobs/workers', '/api/novel-language', '/api/manga/downloads', '/api/novels/downloads', '/api/browse/migrate'].includes(path)) return
   if (!path.startsWith('/api/')) return
   if (!['GET', 'HEAD', 'OPTIONS'].includes(event.method)) {
     const origin = getHeader(event, 'origin')

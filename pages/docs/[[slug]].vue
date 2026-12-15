@@ -59,7 +59,7 @@ function follow(event: MouseEvent) {
   const anchor = target.closest('a')
   if (!anchor || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || anchor.target === '_blank') return
   const href = anchor.getAttribute('href') || ''
-  if (href.startsWith('/docs') || href.startsWith('#')) {
+  if (href === '/docs' || href.startsWith('/docs/') || href.startsWith('#')) {
     event.preventDefault()
     void router.push(href)
   }

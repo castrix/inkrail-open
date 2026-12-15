@@ -43,8 +43,8 @@ const libraryRequest = computed<Record<string, string>>(() => ({
   q: query.value.trim(), media: mediaFilter.value, author: authorFilter.value, language: languageFilter.value, tag: tagFilter.value, stats: '0'
 }))
 const { ready, response, pending, loadingMore, error: fetchError, sentinel, loadMore, retry, refresh: refreshLibrary, renameShelf, clearCache } = useLibraryPages(libraryRequest, listingKey, computed(() => browseMode.value === 'infinite'))
-const { data: deliverySettings } = useNuxtData<{ cdn: boolean }>('baidu-settings')
-watch(() => deliverySettings.value?.cdn, (enabled: boolean | undefined, previous: boolean | undefined) => {
+const { data: deliverySettings } = useNuxtData<{ cdn: boolean, provider: string }>('cloud-settings')
+watch(() => deliverySettings.value?.cdn ? deliverySettings.value.provider : deliverySettings.value?.cdn, (enabled: string | boolean | undefined, previous: string | boolean | undefined) => {
   if (previous !== undefined && enabled !== previous) void refreshLibrary()
 })
 const librariesRequest = useLazyFetch<any[]>('/api/libraries', { watch: [visibility] })
@@ -394,13 +394,13 @@ async function moveBookmark(event: MouseEvent) {
       </article>
     </section>
     <LibraryEmpty v-else-if="!fetchError" :all="isAll" :filtered="hasFilters" :hidden="hiddenShelf"
-      :display-limited="displayLimited"
+      :display-limited="displayLimited" :fresh="isAll && !hasFilters && !!libraries && libraries.every(s => s.isDefault && !s._count.novels)"
       @filters="filtersOpen = true" @clear="clearFilters" />
 
     <LoadingSkeleton v-if="loadingMore" :variant="viewMode === 'list' ? 'book-list' : 'books'" :count="3" class="mt-3" label="Loading more titles" />
     <div ref="sentinel" class="py-8 text-center text-sm text-muted">
       <div v-if="browseMode === 'pages' && filtered.length" class="flex flex-wrap items-center justify-center gap-2"><button class="btn btn-quiet" :disabled="pending || libraryPage <= 1" @click="previousLibraryPage"><ActionIcon name="back" /> Previous</button><span class="min-w-20">Page <strong class="text-white">{{ libraryPage }}</strong></span><button class="btn btn-quiet" :disabled="pending || loadingMore || !canNextLibraryPage" @click="nextLibraryPage"><ActionIcon name="next" /> {{ loadingMore ? 'Loading…' : 'Next' }}</button></div>
-      <template v-else><button v-if="response?.hasMore" class="btn btn-quiet" :disabled="pending || loadingMore" @click="loadMore"><ActionIcon name="down" /> {{ loadingMore ? 'Loading more…' : 'Load more' }}</button><span v-else-if="filtered.length && !pending">All {{ response?.total }} titles loaded</span></template>
+      <template v-else><button v-if="response?.hasMore" class="btn btn-quiet" :disabled="pending || loadingMore" @click="loadMore"><ActionIcon name="down" /> {{ loadingMore ? 'Loading more…' : 'Load more' }}</button><span v-else-if="filtered.length && !pending">{{ response?.total === 1 ? '1 title loaded' : 'All ' + response?.total + ' titles loaded' }}</span></template>
     </div>
     <AppDialog v-if="moveNovel" title="Change bookmark destination" @close="moveNovel = null">
       <section class="surface w-full max-w-md rounded-3xl p-6 shadow-2xl"><p class="text-xs font-semibold uppercase tracking-[.2em] text-gold">Bookmark destination</p><h2 class="mt-3 line-clamp-2 font-serif text-2xl font-semibold">{{ moveNovel.titleTranslated || moveNovel.titleOriginal }}</h2><label for="move-library" class="mt-6 block text-xs text-muted">Library</label><select id="move-library" v-model="moveLibraryId" class="field mt-2"><option v-for="library in libraries" :key="library.id" :value="library.id">{{ library.name }}</option></select><div class="mt-6 flex justify-end gap-2"><button class="btn btn-quiet" :disabled="moving" @click="moveNovel = null"><ActionIcon name="clear" /> Cancel</button><button class="btn btn-primary" :disabled="moving || !moveLibraryId" @click="moveBookmark"><ActionIcon name="check" /> {{ moving ? 'Saving…' : 'Save destination' }}</button></div></section>

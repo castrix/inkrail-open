@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { mediaRange } from '../server/services/reader-media'
 import { parseArchiveListing } from '../server/services/archive-files'
-import { readerMedia } from '../shared/utils/reader-media'
+import { readerMedia, savedPageUrl } from '../shared/utils/reader-media'
 describe('reader media', () => {
+  it('lets gallery and reader reuse an image until the download changes', () => {
+    const now = new Date('2026-12-14T10:08:36.982Z')
+    const page = { id: 'one', downloadedAt: now, updatedAt: new Date(0) }
+    const src = savedPageUrl(page)
+    expect(src).toBe('/api/manga/pages/one/image?v=' + now.getTime())
+    expect(savedPageUrl(JSON.parse(JSON.stringify(page)))).toBe(src)
+    expect(savedPageUrl({ id: page.id, updatedAt: now.getTime() })).toBe(src)
+    expect(savedPageUrl({ ...page, downloadedAt: null })).not.toBe(src)
+    expect(savedPageUrl(page, 'video')).toContain('/media?v=')
+  })
   it('indexes mixed and media-only archives in natural order', () => {
     const entries = parseArchiveListing(['10.webm', '2.mp3', '1.jpg', 'notes.txt', '__MACOSX/hidden.mp4'].map(name => `Path = ${name}\nSize = 123`).join('\n\n'))
     expect(entries.map(entry => readerMedia(entry.name)?.mediaType)).toEqual(['image', 'audio', 'video'])

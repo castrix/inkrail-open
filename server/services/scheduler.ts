@@ -1,6 +1,6 @@
 import prisma from '~/server/lib/prisma'
 import { syncSourceDirectory, syncMangaChapters } from '~/server/services/scraper'
-import { nextZonedRun } from '~/shared/utils/scheduler'
+import { nextZonedRun, syncTranslates } from '~/shared/utils/scheduler'
 
 export async function runDueNovelSchedules(mangaOnly = false) {
   const due = await prisma.novelSyncSchedule.findMany({
@@ -9,11 +9,15 @@ export async function runDueNovelSchedules(mangaOnly = false) {
     orderBy: { nextRunAt: 'asc' }
   })
   for (const schedule of due) {
-    const claimed = await prisma.novelSyncSchedule.updateMany({ where: { id: schedule.id, enabled: true, nextRunAt: schedule.nextRunAt }, data: { lastStatus: 'RUNNING', lastRunAt: new Date(), nextRunAt: nextZonedRun(schedule.localTime, schedule.timezone), error: null } })
+    const claimed = await prisma.novelSyncSchedule.updateMany({
+      // A preference change after the due list was read must win the race.
+      where: { id: schedule.id, enabled: true, nextRunAt: schedule.nextRunAt, translateAfterDownload: schedule.translateAfterDownload },
+      data: { lastStatus: 'RUNNING', lastRunAt: new Date(), nextRunAt: nextZonedRun(schedule.localTime, schedule.timezone), error: null }
+    })
     if (!claimed.count) continue
     try {
       const manga = schedule.novel.mediaType === 'MANGA'
-      const translate = !manga && process.env.INKRAIL_ENABLE_TRANSLATION === 'true'
+      const translate = syncTranslates(schedule.novel.mediaType, process.env.INKRAIL_ENABLE_TRANSLATION === 'true', schedule.translateAfterDownload)
       const result = manga
         ? await syncMangaChapters(schedule.novel.sourceSite, schedule.novel.sourceNovelId, JSON.parse(schedule.lastResult || '{}').chapterIds || [])
         : await syncSourceDirectory(schedule.novel.sourceSite, schedule.novel.sourceNovelId, { translateNewChapters: translate })

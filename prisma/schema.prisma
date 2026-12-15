@@ -51,6 +51,8 @@ model NovelSyncSchedule {
   novelId    String    @unique
   novel      Novel     @relation(fields: [novelId], references: [id], onDelete: Cascade)
   enabled    Boolean   @default(true)
+  // Null keeps older novel schedules on the host's translation setting.
+  translateAfterDownload Boolean?
   localTime  String    @default("06:00")
   timezone   String    @default("Asia/Jakarta")
   nextRunAt  DateTime

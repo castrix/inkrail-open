@@ -78,9 +78,10 @@
 </template>
 <template id="export-row">
   <div class="export-row">
-    <a class="export-title"><strong></strong><small class="loading">Checking chapters</small></a>
-    <a class="export-action loading"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#download"/></svg><span>Export</span></a>
+    <a class="export-title"><strong></strong><small class="loading">Checking EPUB</small></a>
+    <a class="export-action loading"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#download"/></svg><span>Download</span></a>
     <button type="button" title="Remove from exports" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#delete"/></svg></button>
+    <div class="export-meter" role="progressbar" hidden><div></div></div>
   </div>
 </template>
 <dialog id="remove-export" aria-labelledby="remove-title">
@@ -113,7 +114,8 @@
 </template>
 <script type="module">
 import { deviceStorageAvailable, savedBooks, readCopy, removeCopy, saveCopy, saveError,
-  prefersExport, epubExports, addExport, removeExport } from '/offline-books.js'
+  prefersExport, epubExports, addExport } from '/offline-books.js'
+import { displayExports } from '/offline-exports.js'
 
 const $ = selector => document.querySelector(selector)
 const view = $('#view'), heading = $('h1'), status = $('#status'), parent = $('#parent')
@@ -255,80 +257,19 @@ function exportList(explicit = false) {
     view.append($('#empty').content.cloneNode(true))
     $('.empty h2').textContent = 'Add a novel to export'
     $('.empty p').textContent = 'Download an EPUB while connected to Inkrail. You can then read the file offline in Books.'
-    $('.empty li:last-child span').textContent = 'Tap Save offline to add it here. Return with the bookmark and tap Export.'
+    $('.empty li:last-child span').textContent = 'Tap Save offline to start building the EPUB. Return here to check progress and download it.'
     updateConnection()
     return
   }
   $('#count').hidden = false
   $('#count').textContent = rows.length
-  const note = el('p','On iPhone, tap Export, open the EPUB in Downloads, then choose Share → Books.')
+  const note = el('p','You can leave while the EPUB builds. Keep this page open during download. On iPhone, go to Downloads → Share → Books.')
   note.className = 'export-note'
   view.append(note)
   const list = el('div')
   list.className = 'export-list'
   view.append(list)
-  const entries = rows.map(book => {
-    const row = $('#export-row').content.cloneNode(true)
-    const title = row.querySelector('.export-title'), detail = row.querySelector('small')
-    const action = row.querySelector('.export-action'), remove = row.querySelector('button')
-    const path = '/novels/' + encodeURIComponent(book.slug)
-    title.href = path
-    row.querySelector('strong').textContent = book.title
-    remove.setAttribute('aria-label','Remove ' + book.title + ' from exports')
-    remove.onclick = () => {
-      const dialog = $('#remove-export')
-      dialog.querySelector('strong').textContent = book.title
-      dialog.querySelector('.danger').onclick = () => {
-        dialog.close()
-        try { removeExport(book.slug); render() }
-        catch { status.textContent = 'Allow site storage to edit this list.' }
-      }
-      dialog.showModal()
-    }
-    list.append(row)
-    function show(counts) {
-      detail.className = ''
-      action.classList.remove('loading')
-      if (!counts) {
-        detail.textContent = 'Couldn’t check chapters'
-        action.querySelector('span').textContent = 'Retry'
-        action.querySelector('use').setAttribute('href','#retry')
-        action.setAttribute('aria-label','Check chapters again for ' + book.title)
-        action.href = location.href
-        action.onclick = event => { event.preventDefault(); render() }
-        return
-      }
-      const ready = counts.total > 0 && counts.completed === counts.total
-      detail.textContent = ready
-        ? counts.total + (counts.total === 1 ? ' chapter' : ' chapters') + ' · Ready'
-        : counts.completed + ' of ' + counts.total + ' downloaded'
-      action.classList.toggle('ready', ready)
-      action.querySelector('span').textContent = ready ? 'Export' : 'Chapters'
-      action.querySelector('use').setAttribute('href', ready ? '#download' : '#next')
-      action.setAttribute('aria-label',(ready ? 'Export EPUB for ' : 'Finish downloading ') + book.title)
-      action.href = ready ? '/api' + path + '/epub' : path + '#chapters'
-      if (ready) action.download = book.slug + '.epub'
-    }
-    return {id:book.id,show}
-  })
-  // Only ask for counts, in API-sized batches. No chapter text or EPUB is
-  // requested until the reader explicitly chooses a title to export.
-  for (let i=0; i<entries.length; i+=80) {
-    const batch = entries.slice(i,i+80)
-    const ids = batch.map(entry => entry.id).filter(Boolean)
-    if (!ids.length) { batch.forEach(entry => entry.show()); continue }
-    const params = new URLSearchParams({ids:ids.join(','),totals:'1'})
-    fetch('/api/library/download-counts?' + params, {cache:'no-store',signal:exportRequest.signal})
-      .then(response => response.ok ? response.json() : null)
-      .then(totals => {
-        if (!list.isConnected) return
-        for (const entry of batch) {
-          const counts = totals && entry.id ? totals[entry.id]?.chapters || {total:0,completed:0} : null
-          entry.show(counts)
-        }
-      })
-      .catch(() => { if (list.isConnected) batch.forEach(entry => entry.show()) })
-  }
+  displayExports(list, rows, exportRequest.signal, render)
 }
 let exportRequest
 function offerEpub(slug) {
@@ -361,8 +302,7 @@ async function render() {
   status.textContent = !slug && location.pathname !== '/offline.html'
     ? 'Inkrail is unreachable. You can still read books saved on this device.' : ''
   try {
-    // The bookmark always works over plain HTTP. The export list needs only
-    // a title and slug. File generation is deferred to the explicit Export link.
+    // The HTTP shortcut starts the same background export as Save offline.
     if (!deviceStorageAvailable() && save) {
       const response = await fetch('/api/novels/' + encodeURIComponent(save) + '/overview', {cache:'no-store'})
       if (!response.ok) throw Error('Open this novel in Library and try again.')

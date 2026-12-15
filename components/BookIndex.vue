@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { titleLinks } from '~/shared/utils/title-search'
-import { sourceLanguage } from '~/shared/utils/tachiyomi'
+import { isBridgeSource, sourceLanguage } from '~/shared/utils/tachiyomi'
 
 const props = defineProps<{ slug?: string; site?: string; bookId?: string }>()
 const saved = Boolean(props.slug)
 const endpoint = saved ? '/api/manga/' + encodeURIComponent(props.slug!)
   : '/api/sources/' + props.site + '/books/' + encodeURIComponent(props.bookId!)
 const libraryCache = useState('library-pages-v2', () => ({}))
-const entryRequest = useLazyFetch<any>(endpoint, { deep: false, query: saved ? undefined : { index: 1 } })
+const entryRequest = useLazyFetch<any>(endpoint, {
+  deep: false,
+  query: saved ? { compact: 1 } : isBridgeSource(props.site!) ? { index: 1 } : { index: 1, compact: 1 }
+})
 const { data: entry, error, refresh, pending } = entryRequest
 const preferenceRequest = useLazyFetch<any>('/api/libraries/preference', {
   query: { sourceSite: props.site }, immediate: !saved, watch: false
@@ -68,7 +71,7 @@ async function syncNow(event: MouseEvent) {
   busy.value = true
   message.value = ''
   try {
-    const result = await $fetch<{ added: number, total: number, queued: number }>(`/api/manga/${encodeURIComponent(slug)}/sync`, { method: 'POST' })
+    const result: { added: number, total: number, queued: number } = await $fetch('/api/manga/' + encodeURIComponent(slug) + '/sync', { method: 'POST' })
     if (result.queued > 0) launch()
     message.value = !result.added ? 'Chapter list is up to date.'
       : result.added + (result.added === 1 ? ' new chapter.' : ' new chapters.') + (result.queued ? ' Download queued.' : ' No new download needed.')
@@ -94,17 +97,21 @@ const allSaved = computed(() => !isManga.value ? downloaded.value + unavailable.
   : book.value?.pages?.length && downloaded.value === book.value.pages.length))
 const showOptions = computed(() => saved || archive.value || book.value?.syncSchedule || (isManga.value && book.value?.localNovel) || (!currentLibrary.value && preferenceError.value))
 const waiting = computed(() => book.value?.activity?.busy || book.value?.activity?.paused)
-const gallery = computed(() => (isManga.value && !book.value?.deferredChapters && !book.value?.mangaChapters?.length)
+const gallery = computed(() => (isManga.value && !book.value?.mangaAvailability && !book.value?.deferredChapters && !book.value?.mangaChapters?.length)
   || ['nhentai', 'hentainexus', 'hitomi', 'ehentai'].includes(source.value))
 const checks = ref(0)
 const retryDirectory = computed(() => book.value?.directoryPending && checks.value < 5)
+let nextPausedCheck = 0
 useVisiblePolling(async () => {
   if (busy.value || pending.value) return
-  if (book.value?.repairPending || book.value?.activity?.busy || (book.value?.directoryPending && checks.value < 5)) {
-    const wasActive = book.value?.activity?.busy
+  // A paused job can be resumed or canceled in another tab or on the host.
+  const checkPaused = book.value?.activity?.paused && Date.now() >= nextPausedCheck
+  if (book.value?.repairPending || book.value?.activity?.busy || checkPaused || (book.value?.directoryPending && checks.value < 5)) {
+    const wasActive = waiting.value
+    if (checkPaused) nextPausedCheck = Date.now() + 15000
     checks.value++
     await refresh()
-    if (wasActive && !book.value?.activity?.busy) {
+    if (wasActive && !waiting.value) {
       libraryCache.value = {}
       message.value = book.value?.pages?.some((p: any) => p.local?.downloadStatus === 'FAILED')
         ? 'Some pages failed. Use Download to retry.' : ''
@@ -216,13 +223,18 @@ onScopeDispose(removeAfterHook)
       </template>
       <template v-if="links.chips.length" #tags><TitleSearchLinks :links="links.chips" chips /></template>
       <template #primary>
-        <MangaContinueLink v-if="isManga && (!book.deferredChapters || book.mangaChapters?.length)" :source="source" :book="id" :chapters="book.mangaChapters" :path="readerPath" :label="saved || currentLibrary ? 'Read manga' : 'Read online'" />
+        <a v-if="book.mangaAvailability" class="btn btn-primary" :href="book.sourceUrl" target="_blank" rel="noopener noreferrer">
+          <ActionIcon name="external" /> View on {{ book.sourceName || source }}
+        </a>
+        <MangaContinueLink v-else-if="isManga && (!book.deferredChapters || book.mangaChapters?.length)" :source="source" :book="id" :chapters="book.mangaChapters" :path="readerPath" :label="saved || currentLibrary ? 'Read manga' : 'Read online'" />
         <NuxtLink v-else-if="book.localNovel && !isManga" :to="'/novels/' + book.localNovel.slug" class="btn btn-primary" aria-label="Open library copy" @click.capture="linkFlight('library', $event)"><ActionIcon name="library" /> Library</NuxtLink>
       </template>
     </TitleOverview>
     <TitleNotice v-model="message" />
     <template v-if="book">
       <LoadingSkeleton v-if="retryDirectory && !book.pages.length" variant="chapters" :count="5" class="mt-5" label="Opening chapter list" />
+      <MangaAvailability v-else-if="book.mangaAvailability" :key="id" :directory="book.mangaAvailability"
+        :source="source" :language="book.language" />
       <MangaDirectory v-else-if="isManga" :book="book" :show-previews="showPreviews" :reader-path="readerPath" :is-torrent="isTorrentSource"
         :downloaded="downloaded" :busy="busy || libraryLoading" :complete="Boolean(allSaved)" :preparing="activeAction === 'download-all'" :preparing-id="preparingId" :locked="waiting" @download="download" @remove="removal = $event" />
       <template v-else>

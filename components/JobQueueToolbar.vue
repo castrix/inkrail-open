@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const expanded = ref(false)
-const { data, error, refresh } = useLazyFetch<any>('/api/jobs/active', { server: false, key: 'active-work' })
+const { data, error, refresh } = useLazyFetch<any>('/api/jobs/active', { server: false, key: 'active-work', query:{ estimates:computed(() => expanded.value ? '1' : '0') } })
+provideQueueClock(() => data.value?.estimate)
 useVisiblePolling(() => refresh(), 10000)
 
 const jobs = computed<any[]>(() => data.value?.items || [])
@@ -44,6 +45,7 @@ function percent(job: any) {
           <span v-if="counts.torrent" class="rounded-full bg-white/5 px-2 py-1 text-muted">{{ counts.torrent }} torrent</span>
           <span v-if="counts.image" class="rounded-full bg-white/5 px-2 py-1 text-muted">{{ counts.image }} art</span>
         </div>
+        <div v-if="data?.estimate" class="px-4 pt-2"><QueueTime :summary="data.estimate" /></div>
         <div class="max-h-[55vh] overflow-y-auto p-2">
           <p v-if="error && !data" role="alert" class="p-3">Could not load active work.</p>
           <LoadingSkeleton v-else-if="!data" variant="jobs" :count="2" label="Loading jobs" />
@@ -61,6 +63,7 @@ function percent(job: any) {
               <div class="h-1 flex-1 overflow-hidden rounded-full bg-white/8"><div class="h-full rounded-full bg-gold transition-all" :class="job.status !== 'WAITING_FOR_ACCESS' && !job.progress ? 'w-1/3 animate-pulse' : ''" :style="job.progress ? { width: `${percent(job)}%` } : undefined" /></div>
               <span class="w-14 text-right text-[10px] text-muted">{{ job.progress }}/{{ job.total }}</span>
             </div>
+            <QueueTime v-if="job.estimate" :job="job.estimate" :type="job.type" />
           </div>
         </div>
         <NuxtLink to="/admin" class="block border-t border-white/8 px-4 py-3 text-center text-xs font-semibold text-gold hover:bg-white/[.03]" @click="expanded = false">Open Workspace<span v-if="data?.total > jobs.length"> · all {{ data.total }} jobs</span></NuxtLink>

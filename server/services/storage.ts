@@ -25,8 +25,8 @@ export function mangaPagePath(novel: Pick<Novel, 'slug' | 'sourceSite' | 'source
   return resolve(novelDirectory(novel), 'pages', `${String(page.position).padStart(6, '0')}.${extension}`)
 }
 
-export function mangaCoverPath(novel: Pick<Novel, 'slug' | 'sourceSite' | 'sourceNovelId'>, sourceUrl: string) {
-  const extension = sourceUrl.match(/\.(jpe?g|png|webp|avif|gif)(?:\?|$)/i)?.[1]?.toLowerCase() || 'jpg'
+export function mangaCoverPath(novel: Pick<Novel, 'slug' | 'sourceSite' | 'sourceNovelId'>, sourceUrl: string, binary?: Buffer) {
+  const extension = (binary && imageFormat(binary)) || sourceUrl.match(/\.(jpe?g|png|webp|avif|gif)(?:\?|$)/i)?.[1]?.toLowerCase() || 'jpg'
   return resolve(novelDirectory(novel), `cover.${extension}`)
 }
 

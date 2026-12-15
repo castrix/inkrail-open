@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import type { MangaChapterReference } from '~/shared/scraper/types'
 import { mangaPositionKey } from '~/shared/utils/manga-position'
-import { isBridgeSource } from '~/shared/utils/tachiyomi'
 import { ImageQueue } from '~/shared/utils/image-queue'
+import { baiduDelivery } from '~/shared/utils/baidu-stream'
+import { cloudPage, cloudImage, localImage } from '~/shared/utils/cloud-image'
+import { releaseImage } from '~/shared/utils/image-object'
+import { r2Delivery } from '~/shared/utils/delivery'
 type ReaderMode = 'manga' | 'webtoon'
 type ReaderPage = { sourcePageId: string, position: number, imageUrl: string, archived?: boolean, proxied?: boolean, mediaType?: 'image' | 'video' | 'audio', fileName?: string }
 const isImage = (page?: ReaderPage) => !page?.mediaType || page.mediaType === 'image'
-const props = withDefaults(defineProps<{ title: string, pages: ReaderPage[], backTo: string, defaultMode?: ReaderMode, sourceSite?: string, bookId: string, chapters: MangaChapterReference[], initialChapter?: string }>(), { defaultMode: 'manga', sourceSite: '' })
+const props = withDefaults(defineProps<{ title: string, pages: ReaderPage[], backTo: string, defaultMode?: ReaderMode, sourceSite?: string, bookId: string, chapters: MangaChapterReference[], initialChapter?: string, deferredChapters?: boolean }>(), { defaultMode: 'manga', sourceSite: '' })
 const route = useRoute()
 const mode = ref<ReaderMode>(props.defaultMode), direction = ref<'rtl' | 'ltr'>('ltr'), fit = ref<'height' | 'width'>('height')
 const selectedChapter = ref(props.initialChapter)
@@ -30,10 +33,11 @@ function switchMode(next: ReaderMode) {
   mode.value = next
   currentIndex.value = Math.max(0, pages.value.findIndex((p: ReaderPage) => p.sourcePageId === id))
   sliderPage.value = currentIndex.value + 1
+  if (next === 'webtoon') nearby.value = new Set([currentIndex.value])
 }
 function goChapter(index: number) {
   const chapter = props.chapters[index]
-  if (chapter && isBridgeSource(props.sourceSite)) {
+  if (chapter && props.deferredChapters) {
     return navigateTo({ path: route.path, query: { chapter: chapter.sourceChapterId } }, { replace: true })
   }
   selectedChapter.value = chapter?.sourceChapterId
@@ -41,17 +45,43 @@ function goChapter(index: number) {
   setPage(Math.max(0, pages.value.findIndex((p: ReaderPage) => p.sourcePageId === first)))
   keepChromeOpen()
 }
-const displayedPage = shallowRef<ReaderPage | undefined>(currentPage.value)
+const displayedPage = shallowRef<ReaderPage | undefined>(cloudPage(currentPage.value?.imageUrl) && isImage(currentPage.value) ? undefined : currentPage.value)
 const imageRevision = ref(0)
 const imageLoading = ref(false), imageError = ref(''), chromeVisible = ref(true)
 const pageNumber = computed(() => currentIndex.value + 1)
 const sliderPage = ref(pageNumber.value)
-const nearby = ref(new Set<number>())
+const openingIndex = currentIndex.value
+const nearby = shallowRef(new Set([openingIndex]))
 const webtoonErrors = reactive(new Set<string>())
 const ratios = reactive<Record<string, number>>({})
+const cloudImages = computed(() => props.pages.some(page => cloudPage(page.imageUrl)))
+const savedImages = computed(() => props.pages.some(page => page.archived))
+// Tall strips start as short placeholders. Keep the adjacent pages ready,
+// without fetching several more that will be pushed out of view on decode.
+const webtoonImages = computed(() => {
+  const visible = nearby.value, index = currentIndex.value
+  if (!visible.has(index)) return visible
+  // Let the requested local image land before starting neighboring strips.
+  // A scroll away or a failed image immediately releases the other rows.
+  const first = pages.value[index]
+  if (index === openingIndex && first?.archived && isImage(first) && !cloudPage(first.imageUrl)
+    && !ratios[first.sourcePageId] && !webtoonErrors.has(first.sourcePageId)) return new Set([index])
+  const result = new Set(visible)
+  for (const neighbor of [index - 1, index + 1]) {
+    const page = pages.value[neighbor]
+    if (page && (page.archived || cloudPage(page.imageUrl))) result.add(neighbor)
+  }
+  return result
+})
+const localFallbacks = reactive(new Set<string>())
+function trackDelivery(page: ReaderPage, image: HTMLImageElement) {
+  if (!r2Delivery(page.imageUrl)) return
+  if (image.src.includes('&local=1')) localFallbacks.add(page.imageUrl)
+  else localFallbacks.delete(page.imageUrl)
+}
 const elements = new Map<number, HTMLElement>()
 let observer: IntersectionObserver | undefined, positionObserver: IntersectionObserver | undefined
-let chromeTimer: ReturnType<typeof setTimeout> | undefined, preloadTimer: ReturnType<typeof setTimeout> | undefined
+let chromeTimer: ReturnType<typeof setTimeout> | undefined
 let queue: ImageQueue<HTMLImageElement> | undefined, touchStartX = 0, touchStartY = 0, ignoreClickUntil = 0, mounted = false
 
 function sourcePreloadDelay() {
@@ -91,6 +121,7 @@ async function loadImage(url: string, signal: AbortSignal): Promise<HTMLImageEle
       if (signal.aborted) abort()
     })
   }
+  let source = cloudPage(url) ? await cloudImage(url, signal) : url
   return new Promise((resolve, reject) => {
     const image = new Image()
     let finished = false
@@ -100,35 +131,46 @@ async function loadImage(url: string, signal: AbortSignal): Promise<HTMLImageEle
       if (finished) return
       finished = true; clearTimeout(timeout); signal.removeEventListener('abort', abort)
       image.onload = null; image.onerror = null
-      if (error) { image.src = ''; reject(error) } else resolve(image)
+      if (error) { releaseImage(source); image.src = ''; reject(error) } else resolve(image)
     }
     image.referrerPolicy = 'no-referrer'; image.decoding = 'async'
     image.fetchPriority = url === currentPage.value?.imageUrl ? 'high' : 'low'
-    image.onload = () => { void image.decode().then(() => finish(), () => finish()) }
-    image.onerror = () => finish(new Error('Could not load this page'))
+    // Warm the encoded image. Forcing decode() here makes mobile browsers
+    // unpack full-size strips (often 40+ MB each) before fitting them to the screen.
+    image.onload = () => finish()
+    image.onerror = () => {
+      if (r2Delivery(url) && !source.includes('&local=1') && !signal.aborted) {
+        releaseImage(source)
+        source = localImage(url)
+        image.src = source
+        return
+      }
+      finish(new Error('Could not load this page'))
+    }
     signal.addEventListener('abort', abort, { once: true })
-    if (signal.aborted) abort(); else image.src = url
+    if (signal.aborted) abort(); else image.src = source
   })
 }
 function schedulePreload() {
   if (!mounted || !currentPage.value) return
   if (mode.value === 'webtoon') { queue?.setWindow([]); return }
-  if (preloadTimer) clearTimeout(preloadTimer)
-  if (mode.value === 'manga' && !isImage(currentPage.value)) {
-    displayedPage.value = currentPage.value; imageLoading.value = false; imageError.value = ''; keepChromeOpen()
-  } else if (mode.value === 'manga') {
-    imageLoading.value = true
-    imageError.value = ''
+  imageError.value = ''
+  if (!isImage(currentPage.value)) {
+    queue?.setWindow([])
+    displayedPage.value = currentPage.value
+    imageLoading.value = false
+    keepChromeOpen()
+    return
   }
-  const current = isImage(currentPage.value) ? currentPage.value.imageUrl : ''
-  if (current) queue?.setWindow([current])
-  const delay = currentPage.value.archived ? 0 : sourcePreloadDelay()
-  preloadTimer = setTimeout(() => {
-    const indices = Array.from({ length: pages.value.length }, (_value, offset) => (currentIndex.value + offset) % pages.value.length)
-    queue?.setWindow(indices.filter(index => isImage(pages.value[index])).map(index => pages.value[index]!.imageUrl))
-  }, delay)
+  imageLoading.value = true
+  const current = currentPage.value
+  // Submit the whole small window once. First submitting [current] was
+  // cancelling in-flight neighbors and remounting the visible image twice.
+  const count = cloudPage(current.imageUrl) ? 4 : current.archived ? 3 : 2
+  const ahead = pages.value.slice(currentIndex.value, currentIndex.value + count)
+  queue?.setWindow(ahead.filter(isImage).map((page: ReaderPage) => page.imageUrl))
 }
-function retryImage() { imageError.value = ''; imageLoading.value = true; if (currentPage.value) queue?.retry(currentPage.value.imageUrl) }
+function retryImage() { imageRevision.value++; imageError.value = ''; imageLoading.value = true; if (currentPage.value) queue?.retry(currentPage.value.imageUrl) }
 function setPage(index: number) {
   if (!pages.value.length) return
   currentIndex.value = Math.max(0, Math.min(pages.value.length - 1, Number.isFinite(index) ? Math.trunc(index) : 0)); sliderPage.value = pageNumber.value
@@ -151,11 +193,26 @@ function registerPage(index: number, element: any) {
 }
 function measured(page: ReaderPage, event: Event) {
   const image = event.target as HTMLImageElement
-  if (image.naturalWidth && image.naturalHeight) ratios[page.sourcePageId] = image.naturalWidth / image.naturalHeight
+  trackDelivery(page, image)
+  const row = image.parentElement
+  if (!row || !image.naturalWidth || !image.naturalHeight) return
+  const ratio = image.naturalWidth / image.naturalHeight
+  if (ratios[page.sourcePageId] === ratio) return
+
+  // Keep the same strip in view when an earlier placeholder becomes a tall
+  // page. The row owns the height so we can measure it before Vue resizes it.
+  const before = row.getBoundingClientRect()
+  ratios[page.sourcePageId] = ratio
+  if (before.bottom <= 1) void nextTick(() => {
+    if (row.isConnected && mode.value === 'webtoon') {
+      window.scrollBy(0, row.getBoundingClientRect().height - before.height)
+    }
+  })
 }
 function setupWebtoon() {
   observer?.disconnect(); positionObserver?.disconnect()
-  if (!mounted || mode.value !== 'webtoon') return
+  if (!mounted) return
+  if (mode.value !== 'webtoon') { window.scrollTo(0, 0); return }
   observer = new IntersectionObserver(entries => {
     const next = new Set(nearby.value)
     for (const entry of entries) {
@@ -163,10 +220,23 @@ function setupWebtoon() {
       if (entry.isIntersecting) next.add(index); else next.delete(index)
     }
     nearby.value = next
-  }, { rootMargin: '1600px 0px' })
+  }, { rootMargin: cloudImages.value || savedImages.value ? '0px' : '1600px 0px' })
+  // IntersectionObserver reports changes only. A short cover and the first
+  // strip can both intersect at startup. When the cover leaves, the strip
+  // stays in view and won't generate a second enter event.
+  const focused = new Set<number>()
   positionObserver = new IntersectionObserver(entries => {
-    const entry = entries.find(x => x.isIntersecting)
-    if (entry) { currentIndex.value = Number((entry.target as HTMLElement).dataset.index); sliderPage.value = pageNumber.value; updateUrl() }
+    for (const entry of entries) {
+      const index = Number((entry.target as HTMLElement).dataset.index)
+      if (entry.isIntersecting) focused.add(index)
+      else focused.delete(index)
+    }
+    if (!focused.size) return
+    const index = Math.min(...focused)
+    if (index === currentIndex.value) return
+    currentIndex.value = index
+    sliderPage.value = pageNumber.value
+    updateUrl()
   }, { rootMargin: '-35% 0px -55%' })
   for (const element of elements.values()) { observer.observe(element); positionObserver.observe(element) }
   elements.get(currentIndex.value)?.scrollIntoView({ block: 'start' })
@@ -197,12 +267,18 @@ function finishSwipe(event: TouchEvent) {
 }
 onMounted(() => {
   mounted = true
+  const cloud = cloudImages.value
   queue = new ImageQueue(loadImage, (url, image, error) => {
     if (url !== currentPage.value?.imageUrl || !isImage(currentPage.value)) return
     imageLoading.value = false
     if (error) imageError.value = 'Could not load this page.'
-    else if (image) { displayedPage.value = currentPage.value; imageRevision.value++; imageLoading.value = true }
-  }, props.sourceSite === 'mangadex' ? 3 : 2, Math.max(6, props.pages.filter(isImage).length))
+    else if (image) {
+      trackDelivery(currentPage.value, image)
+      const imageUrl = image.getAttribute('src') || image.src
+      displayedPage.value = imageUrl === url ? currentPage.value : { ...currentPage.value, imageUrl }
+    }
+  }, cloud || props.sourceSite === 'mangadex' ? 3 : 2, 6,
+  image => releaseImage(image.src))
   try {
     const saved = JSON.parse(localStorage.getItem('inkrail-manga-reader') || '{}')
     const savedMode = localStorage.getItem('inkrail:reader-mode:' + props.sourceSite)
@@ -217,40 +293,40 @@ onMounted(() => {
 })
 watch(mode, () => {
   if (!mounted) return
-  saveSettings(); if (preloadTimer) clearTimeout(preloadTimer)
+  saveSettings()
   schedulePreload()
   void nextTick(setupWebtoon); scheduleChromeHide()
 })
 watch([direction, fit], () => { if (mounted) saveSettings() })
 watch(() => props.pages, () => { currentIndex.value = Math.min(currentIndex.value, Math.max(0, pages.value.length - 1)); schedulePreload(); void nextTick(setupWebtoon) })
-onBeforeUnmount(() => { mounted = false; queue?.dispose(); observer?.disconnect(); positionObserver?.disconnect(); window.removeEventListener('keydown', onKey); if (chromeTimer) clearTimeout(chromeTimer); if (preloadTimer) clearTimeout(preloadTimer) })
+onBeforeUnmount(() => { mounted = false; queue?.dispose(); observer?.disconnect(); positionObserver?.disconnect(); window.removeEventListener('keydown', onKey); if (chromeTimer) clearTimeout(chromeTimer) })
 </script>
 
 <template>
   <div class="reader-surface comic-reader min-h-screen select-none bg-black text-white" @touchstart.passive="touchStartX = $event.touches[0]?.clientX || 0; touchStartY = $event.touches[0]?.clientY || 0" @touchend.passive="finishSwipe">
     <header @focusin="keepChromeOpen" @focusout="scheduleChromeHide" class="fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3 border-b border-white/10 bg-ink/90 px-3 py-2 backdrop-blur-xl transition duration-200" :class="chromeVisible ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-full opacity-0'">
       <NuxtLink :to="backTo" class="inline-flex items-center gap-1 rounded-xl px-2 py-2 text-sm font-semibold"><ActionIcon name="back" /> Back</NuxtLink>
-      <div class="min-w-0 flex-1 text-center"><div class="truncate text-xs font-semibold sm:text-sm">{{ activeChapter ? title + ' · ' + activeChapter.titleOriginal : title }}</div><div class="mt-0.5 text-[10px] text-muted">{{ pageNumber }} / {{ pages.length }} <span v-if="currentPage?.archived" class="text-[#9fd6b0]">· Local</span><span v-else-if="currentPage?.proxied">· Source stream</span><span v-else>· Direct stream</span></div></div>
+      <div class="min-w-0 flex-1 text-center"><div class="truncate text-xs font-semibold sm:text-sm">{{ activeChapter ? title + ' · ' + activeChapter.titleOriginal : title }}</div><div class="mt-0.5 text-[10px] text-muted">{{ pageNumber }} / {{ pages.length }} <span v-if="currentPage && r2Delivery(currentPage.imageUrl) && !localFallbacks.has(currentPage.imageUrl)" class="text-[#90d7ee]">· Cloudflare R2</span><span v-else-if="baiduDelivery(currentPage?.imageUrl)" class="text-[#90d7ee]">· Baidu CDN</span><span v-else-if="currentPage?.archived" class="text-[#9fd6b0]">· Local</span><span v-else-if="currentPage?.proxied">· Source stream</span><span v-else>· Direct stream</span></div></div>
       <button class="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-sm" aria-label="Toggle fullscreen" @click="toggleFullscreen"><ActionIcon name="fullscreen" class="text-base" /></button>
     </header>
 
-    <main v-if="pages.length && mode === 'webtoon'" class="mx-auto max-w-5xl" :class="chapters.length ? 'pb-64' : ''" @click="toggleChrome">
+    <section aria-label="Manga pages" v-if="pages.length && mode === 'webtoon'" class="mx-auto max-w-5xl [overflow-anchor:none]" :class="chapters.length ? 'pb-64' : ''" @click="toggleChrome">
       <div v-for="(page, index) in pages" :key="page.sourcePageId" :ref="element => registerPage(index, element)" :data-index="index" class="relative w-full bg-black" :class="{ 'loading-art': nearby.has(index) && isImage(page) && !ratios[page.sourcePageId] && !webtoonErrors.has(page.sourcePageId) }" :style="isImage(page) ? { aspectRatio: String(ratios[page.sourcePageId] || 2 / 3) } : { minHeight: '260px' }">
-        <ReaderMedia v-if="nearby.has(index) && !isImage(page)" :src="page.imageUrl" :kind="page.mediaType as 'video' | 'audio'" :name="page.fileName || page.sourcePageId" /><img v-if="isImage(page) && nearby.has(index) && !webtoonErrors.has(page.sourcePageId)" :src="page.imageUrl" :alt="`Page ${page.position}`" decoding="async" referrerpolicy="no-referrer" class="block h-auto w-full" @load="measured(page, $event)" @error="webtoonErrors.add(page.sourcePageId)" />
+        <ReaderMedia v-if="nearby.has(index) && !isImage(page)" :src="page.imageUrl" :kind="page.mediaType as 'video' | 'audio'" :name="page.fileName || page.sourcePageId" /><ReaderPageImage v-if="isImage(page) && webtoonImages.has(index) && !webtoonErrors.has(page.sourcePageId)" :src="page.imageUrl" :alt="`Page ${page.position}`" :fetchpriority="index === currentIndex ? 'high' : nearby.has(index) ? 'auto' : 'low'" decoding="async" referrerpolicy="no-referrer" class="absolute inset-x-0 top-0 block h-auto w-full" @load="measured(page, $event)" @error="webtoonErrors.add(page.sourcePageId)" />
         <button v-if="nearby.has(index) && webtoonErrors.has(page.sourcePageId)" class="absolute inset-0 grid place-content-center text-sm text-gold" @click.stop="webtoonErrors.delete(page.sourcePageId)">Could not load page {{ page.position }}. Tap to retry.</button>
       </div>
-    </main>
+    </section>
 
-    <main v-else-if="pages.length" class="relative grid place-items-center overflow-hidden" :class="fit === 'height' ? 'h-dvh min-h-dvh p-0' : (chapters.length ? 'min-h-screen px-1 pb-64 pt-20 sm:px-6' : 'min-h-screen px-1 pb-48 pt-20 sm:px-6')">
+    <section aria-label="Manga page" v-else-if="pages.length" class="relative grid place-items-center overflow-hidden" :class="fit === 'height' ? 'h-dvh min-h-dvh p-0' : (chapters.length ? 'min-h-screen px-1 pb-64 pt-20 sm:px-6' : 'min-h-screen px-1 pb-48 pt-20 sm:px-6')">
       <ReaderMedia v-if="currentPage && !isImage(currentPage)" :key="currentPage.sourcePageId" :src="currentPage.imageUrl" :kind="currentPage.mediaType as 'video' | 'audio'" :name="currentPage.fileName || currentPage.sourcePageId" /><img v-else-if="displayedPage" :key="`${displayedPage.sourcePageId}-${imageRevision}`" @load="imageLoading = false; imageError = ''" @error="imageLoading = false; imageError = 'Could not load this page.'" :src="displayedPage.imageUrl" :alt="`Page ${displayedPage.position}`" decoding="async" fetchpriority="high" referrerpolicy="no-referrer" class="block object-contain" :class="fit === 'height' ? 'reader-image max-w-full' : 'h-auto w-full max-w-5xl'" />
       <LoadingSkeleton v-if="imageLoading && !imageError" class="reader-placeholder absolute inset-0" variant="media" :label="'Loading page ' + pageNumber" />
       <div v-if="imageError" role="alert" class="absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-xl bg-ink/90 px-4 py-3 text-sm">{{ imageError }} <button class="ml-2 text-gold underline" @click="retryImage">Retry</button></div>
       <button v-if="isImage(currentPage)" class="absolute inset-y-14 left-0 w-[34%] cursor-w-resize bg-transparent" :aria-label="direction === 'rtl' ? 'Next page' : 'Previous page'" @click="leftZone"><span class="sr-only">{{ direction === 'rtl' ? 'Next page' : 'Previous page' }}</span></button>
       <button v-if="isImage(currentPage)" class="absolute inset-y-14 left-[34%] w-[32%] bg-transparent" aria-label="Toggle reader controls" @click="toggleChrome"><span class="sr-only">Toggle controls</span></button>
       <button v-if="isImage(currentPage)" class="absolute inset-y-14 right-0 w-[34%] cursor-e-resize bg-transparent" :aria-label="direction === 'rtl' ? 'Previous page' : 'Next page'" @click="rightZone"><span class="sr-only">{{ direction === 'rtl' ? 'Previous page' : 'Next page' }}</span></button>
-    </main>
+    </section>
 
-    <main v-else class="grid min-h-screen place-items-center px-5 text-center text-sm text-muted">Opening manga…</main>
+    <section v-else class="grid min-h-screen place-items-center px-5 text-center text-sm text-muted">Opening manga…</section>
 
     <footer @focusin="keepChromeOpen" @focusout="scheduleChromeHide" class="fixed inset-x-0 bottom-0 z-50 border-t border-white/10 bg-ink/90 px-3 py-2 backdrop-blur-xl transition duration-200" :class="chromeVisible ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-full opacity-0'">
       <nav v-if="chapters.length" aria-label="Chapter navigation" class="mx-auto mb-2 flex max-w-5xl gap-2">

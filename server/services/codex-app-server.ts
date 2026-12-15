@@ -1,10 +1,21 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { basename } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import { retryAfterMilliseconds } from '../utils/source-rate-limit'
 
 type Pending = { resolve: (value: any) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }
 type Timing = { startupMs?: number, threadStartMs?: number, turnAckMs?: number, turnStartedAt?: number, firstOutputAt?: number, firstOutputKind?: string, turnCompletedAt?: number, cleanupMs?: number, threadId?: string }
 class IdleTurnError extends Error {}
+
+// A short 429 burst should hold this worker, not exhaust all its queued chapters.
+function rateLimitDelay(error: unknown, retry: number) {
+  if (!(error instanceof Error) || !/\b(?:429\s+too many requests|(?:last status|http|status code)[:\s]+429)\b/i.test(error.message)) return 0
+  if (/insufficient[_ ]quota|usage limit|billing|quota exceeded/i.test(error.message)) return 0
+  const hint = error.message.match(/\bretry-after:\s*([^\r\n]+)/i)?.[1]
+  const backoff = 30_000 * 2 ** retry + Math.floor(Math.random() * 3000)
+  return Math.max(backoff, hint ? retryAfterMilliseconds(hint.trim()) : 0)
+}
 
 type Active = { onProgress: () => void, threadId: string, turnId?: string, text: string, timing: Timing, resolve: (text: string) => void, reject: (error: Error) => void }
 export interface CodexRunOptions {
@@ -28,6 +39,8 @@ export class CodexAppServer {
   private active?: Active
   private queue: Promise<unknown> = Promise.resolve()
   private stderr = ''
+  private retryAt = 0
+  private cooldown?: AbortController
 
   constructor(private options: { executable?: string, args?: string[], requestTimeoutMs?: number, turnTimeoutMs?: number } = {}) {}
 
@@ -128,7 +141,21 @@ export class CodexAppServer {
     }
   }
 
-  close() { this.fail(new Error('Codex worker stopped')) }
+  close() {
+    this.cooldown?.abort()
+    this.fail(new Error('Codex worker stopped'))
+  }
+
+  private async waitForCooldown(signal?: AbortSignal) {
+    const remaining = this.retryAt - Date.now()
+    if (remaining <= 0) return
+    const controller = this.cooldown = new AbortController()
+    try {
+      await wait(remaining, undefined, { signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal })
+    } finally {
+      this.cooldown = undefined
+    }
+  }
 
   run(options: CodexRunOptions): Promise<{ text: string, threadId: string, pid: number | undefined }> {
     const queuedAt = performance.now()
@@ -136,25 +163,41 @@ export class CodexAppServer {
       const startedAt = performance.now()
       let status = 'failed'
       let threadId: string | undefined
-      const timing: Timing = {}
+      let timing: Timing = {}
+      let idleRetried = false
+      let rateRetries = 0
       try {
-        let result
-        try {
-          result = await this.runFresh(options, timing)
-        } catch (error) {
-          if (!(error instanceof IdleTurnError) || options.signal?.aborted) throw error
-          console.warn('[codex] Retrying stalled job', basename(options.cwd))
-          result = await this.runFresh(options, {})
+        for (;;) {
+          await this.waitForCooldown(options.signal)
+          timing = {}
+          try {
+            const result = await this.runFresh(options, timing)
+            threadId = result.threadId
+            status = 'completed'
+            return result
+          } catch (error) {
+            if (options.signal?.aborted) throw error
+            if (error instanceof IdleTurnError && !idleRetried) {
+              idleRetried = true
+              console.warn('[codex] Retrying stalled job', basename(options.cwd))
+              continue
+            }
+            // Only repeat read-only, structured requests rejected before any model activity.
+            if (!options.outputSchema || options.sandbox === 'workspace-write' || timing.firstOutputAt !== undefined) throw error
+            const delay = rateLimitDelay(error, rateRetries)
+            if (!delay || delay > 2_147_483_647) throw error
+            this.retryAt = Date.now() + delay
+            if (rateRetries >= 2) throw error
+            rateRetries++
+            console.warn('[codex] Rate limited, retrying after cooldown', { jobId: basename(options.cwd), delay, rateRetries })
+          }
         }
-        threadId = result.threadId
-        status = 'completed'
-        return result
       } finally {
         if (options.signal?.aborted) status = 'cancelled'
         const durationMs = Math.round(performance.now() - startedAt)
         console.log('[codex timing]', JSON.stringify({
           timestamp: new Date().toISOString(), jobId: basename(options.cwd), threadId: threadId || timing.threadId,
-          status, durationMs, durationSeconds: Number((durationMs / 1000).toFixed(3)),
+          status, rateRetries, durationMs, durationSeconds: Number((durationMs / 1000).toFixed(3)),
           queueWaitMs: Math.round(startedAt - queuedAt), workerPid: process.pid,
           phases: {
             startupMs: timing.startupMs ?? null, threadStartMs: timing.threadStartMs ?? null,

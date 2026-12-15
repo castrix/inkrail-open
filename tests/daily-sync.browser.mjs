@@ -27,19 +27,19 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' navigates the Da
       entry('art','Lanterns','MANGA','NOT_RUN')
     ]
     const writes = []
-    let requests = 0, fail = false
+    let requests = 0, fail = false, translation = true
     const initial = Promise.withResolvers()
     await p.route('**/api/**', async r => {
       const url = new URL(r.request().url()), method = r.request().method()
       if (url.pathname === '/api/schedules') {
         requests++
         await initial.promise
-        return r.fulfill({json:{items,translation:true}})
+        return r.fulfill({json:{items,translation}})
       }
       if (url.pathname.startsWith('/api/schedules/')) {
         const id = url.pathname.split('/').at(-1)
         const i = items.findIndex(entry=>entry.id===id)
-        writes.push({method,id})
+        writes.push({method,id,body:method==='PATCH'?r.request().postDataJSON():null})
         if (i < 0 || fail) return r.fulfill({status:400,json:{statusMessage:'Unable to make that change'}})
         if (method === 'DELETE') items.splice(i,1)
         else Object.assign(items[i], r.request().postDataJSON())
@@ -99,7 +99,9 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' navigates the Da
     assert.equal(requests,1)
     const button = name => p.getByRole('button',{name,exact:true})
     const edit = button('Edit schedule for Lanterns')
+    assert.equal(await rows.locator('select').count(),0)
     await edit.tap()
+    assert.equal(await p.getByRole('combobox',{name:'New chapters'}).count(),0)
     await p.getByLabel('Daily time').fill('08:35')
     await p.getByLabel('Time zone',{exact:true}).fill('Not/AZone')
     await button('Save changes').tap()
@@ -122,10 +124,55 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' navigates the Da
     await p.locator('.sync-tabs a[href="/schedules/novels"]').tap()
     await p.getByRole('switch',{name:'Resume Train to Summer'}).waitFor()
     assert.equal(await rows.count(),2)
+    const mode = p.getByRole('combobox',{name:'Sync mode for Train to Summer'})
+    const other = rows.nth(1).getByRole('combobox')
+    assert.equal(await mode.inputValue(),'translate')
+    fail = true
+    await mode.selectOption('download')
+    await p.getByText('Unable to make that change').waitFor()
+    assert.equal(await mode.inputValue(),'translate')
+    fail = false
+    await mode.selectOption('download')
+    await p.waitForFunction(()=>document.querySelector('.sync-row select')?.disabled===false)
+    assert.equal(items[0].translateAfterDownload,false)
+    assert.equal(items[0].enabled,false)
+    assert.equal(await other.inputValue(),'translate')
+    assert.deepEqual(writes.at(-1).body,{translateAfterDownload:false})
+    const editFirst=button('Edit schedule for Train to Summer')
+    await editFirst.tap()
+    const editor=p.getByRole('combobox',{name:'New chapters'})
+    assert.equal(await editor.inputValue(),'download')
+    await editor.selectOption('translate')
+    await button('Save changes').tap()
+    await p.getByRole('dialog').waitFor({state:'detached'})
+    assert.deepEqual(writes.at(-1).body,{translateAfterDownload:true})
+    assert.equal(await mode.inputValue(),'translate')
+    assert.equal(items[0].enabled,false)
+    await other.selectOption('download')
+    await p.waitForFunction(()=>document.querySelector('.sync-row select')?.disabled===false)
+    assert.equal(items[1].translateAfterDownload,false)
     await p.setViewportSize({width:1280,height:900})
     await p.locator('.room-secondary .daily-branch a[href="/schedules/manga"]').click()
     await p.waitForURL(origin+'/schedules/manga')
     assert.equal(requests,1)
+    // Intercept only client requests. A direct visit would read the host's real SSR data.
+    async function reopen() {
+      await p.goto(origin+'/library')
+      await p.waitForFunction(()=>document.querySelector('#__nuxt')?.__vue_app__?.config.globalProperties.$router)
+      await p.evaluate(()=>document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push('/schedules/novels'))
+      await other.waitFor()
+    }
+    await reopen()
+    assert.equal(await other.inputValue(),'download')
+    assert.equal(await mode.inputValue(),'translate')
+    translation=false
+    await reopen()
+    await mode.waitFor()
+    assert.equal(await mode.isDisabled(),true)
+    assert.equal(await mode.inputValue(),'download')
+    await editFirst.click()
+    assert.equal(await editor.isDisabled(),true)
+    await p.getByText('Translation is off on this host.',{exact:true}).waitFor()
     assert.deepEqual(errors,[])
   } finally { await browser.close() }
 })

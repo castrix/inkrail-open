@@ -6,7 +6,7 @@ export const guides = [
   { slug: 'browse', title: 'Browse & extensions', section: 'Reading', icon: 'browse', summary: 'Sources, repository trust, languages and updates.' },
   { slug: 'reading', title: 'Read & download', section: 'Reading', icon: 'novels', summary: 'Chapter lists, Sync now, Indonesian translations and EPUB.' },
   { slug: 'workspace', title: 'Workspace & Daily sync', section: 'On the host', icon: 'workspace', summary: 'Jobs, worker limits, schedules and failed downloads.' },
-  { slug: 'hosting', title: 'Settings & Apps', section: 'On the host', icon: 'settings', summary: 'Browser sessions, local services and storage.' },
+  { slug: 'hosting', title: 'Settings & Apps', section: 'On the host', icon: 'settings', summary: 'Cloud backups, Cloudflare R2, Baidu, CDN, browser sessions and local services.' },
   { slug: 'archives', title: 'Import archives', section: 'On the host', icon: 'folder', summary: 'ZIP, CBZ and other files on the host computer.' },
   { slug: 'launcher', title: 'Windows setup', section: 'On the host', icon: 'grid', summary: 'The tray app, access from a phone and updates.' },
   { slug: 'extensions', title: 'Write a source', section: 'For developers', icon: 'extension', summary: 'Source manifests, capabilities and signed packages.' },
@@ -27,6 +27,8 @@ function resolveLink(url: string) {
   const [file, anchor] = url.split('#')
   const guide = guides.find(g => guideFile(g.slug) === file.replace(/^\.\//, ''))
   if (guide) return guidePath(guide.slug) + (anchor ? '#' + anchor : '')
+  if (url === '../public/docs-media/baidu-setup.mp4') return '/watch/baidu-setup.mp4'
+  if (url === '../public/docs-media/cloud-setup.mp4') return '/watch/cloud-setup.mp4'
   if (url.startsWith('../')) return github + url.slice(3)
   return url
 }

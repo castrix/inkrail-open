@@ -11,9 +11,9 @@ export const sourceId = z.string().regex(/^[a-z][a-z0-9.-]{0,79}$/)
 const field = z.object({ key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/), label: z.string(), type: z.enum(['text', 'secret', 'select']), options: z.array(z.string()).optional(), default: z.string().optional() })
 export const manifestSchema = z.object({
   id: sourceId, name: z.string().min(1).max(120), version: z.string().regex(/^\d+\.\d+\.\d+$/), protocol: z.literal(1),
-  entry: z.literal('index.mjs'), mediaType: z.enum(['NOVEL', 'MANGA']), contentRating: z.enum(['SAFE', 'ADULT']),
+  entry: z.literal('index.mjs'), mediaType: z.enum(['NOVEL', 'MANGA', 'FORUM']), contentRating: z.enum(['SAFE', 'ADULT']),
   language: z.string(), baseUrl: z.string().url(), icon: z.string().max(8).default('I'),
-  capabilities: z.array(z.enum(['search', 'browse', 'chapters', 'pages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser'])),
+  capabilities: z.array(z.enum(['search', 'browse', 'chapters', 'pages', 'chapterPages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser', 'threads'])),
   filters: z.array(field.extend({ browseOnly: z.boolean().optional() })).default([]), settings: z.array(field).default([]),
   sourceLanguage: z.string().default('unknown')
 })
@@ -68,23 +68,32 @@ async function download(url, max, redirects = 0) {
 const unavailable = () => Object.assign(new Error('Source unavailable. Install or enable its extension to resume.'), { code: 'SOURCE_UNAVAILABLE' })
 class Runner {
   constructor(path, manifest, config, stateDir) {
-    this.pending = new Map(); this.buffer = ''; this.manifest = manifest; this.lastUsed = Date.now()
+    this.pending = new Map(); this.manifest = manifest; this.lastUsed = Date.now()
     const env = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'PLAYWRIGHT_BROWSERS_PATH', 'SCRAPER_DNS_ENABLED', 'SCRAPER_DNS_SERVERS'].filter(k => process.env[k]).map(k => [k, process.env[k]]))
     this.child = spawn(process.execPath, [resolve(process.cwd(), 'extensions/runner.mjs'), path], { cwd: dirname(path), env: { ...env, INKRAIL_SOURCE_CONFIG: JSON.stringify(config), DATA_DIR: stateDir }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.child.stdout.setEncoding('utf8')
+    // Scan each stdout chunk once. Large page images can span hundreds of
+    // writes, so repeatedly flattening the accumulated string is expensive.
+    let fragments = [], length = 0
     this.child.stdout.on('data', chunk => {
-      this.buffer += chunk
-      if (this.buffer.length > 48 * 1024 * 1024) return this.close(new Error('Source response too large'))
-      let end
-      while ((end = this.buffer.indexOf('\n')) !== -1) {
-        const line = this.buffer.slice(0, end); this.buffer = this.buffer.slice(end + 1)
+      let offset = 0
+      while (offset < chunk.length) {
+        const end = chunk.indexOf('\n', offset)
+        const piece = chunk.slice(offset, end === -1 ? chunk.length : end)
+        length += piece.length
+        if (length > 48 * 1024 * 1024) return this.close(new Error('Source response too large'))
+        if (end === -1) { fragments.push(piece); break }
+        offset = end + 1
+        if (fragments.length) fragments.push(piece)
+        const line = fragments.length ? fragments.join('') : piece
+        fragments = []; length = 0
         try {
           const message = JSON.parse(line); const pending = this.pending.get(message.id)
           if (!pending) continue
           this.pending.delete(message.id); clearTimeout(pending.timer)
           if (message.error) pending.reject(Object.assign(new Error(String(message.error.message)), { code: message.error.code, statusCode: message.error.statusCode, data: message.error.data }))
           else pending.resolve(message.result)
-        } catch { this.close(new Error('Invalid source protocol response')) }
+        } catch { return this.close(new Error('Invalid source protocol response')) }
       }
     })
     // Drain logs without forwarding secrets to the browser or persistent app logs.
@@ -137,6 +146,14 @@ export class ExtensionManager {
     return { repositories: state.repositories, installed: Object.values(state.installed).map(item => ({ ...item, config: undefined, settings: Object.fromEntries(item.manifest.settings.filter(field => field.type !== 'secret').map(field => [field.key, item.config?.[field.key] ?? field.default ?? (field.type === 'select' ? field.options?.[0] : '') ?? ''])), configuredKeys: Object.keys(item.config || {}), running: !this.runners.get(item.manifest.id)?.closed && this.runners.has(item.manifest.id) })) }
   }
   async sources() { return (await this.list()).installed.filter(i => i.enabled).map(i => i.manifest) }
+  async source(id) {
+    await this.barrier
+    const state = await this.load()
+    const item = state.installed[id]
+    if (!item?.enabled) return
+    const { manifest, publisher, repositoryName } = item
+    return { manifest, publisher, repositoryName, repositories: state.repositories }
+  }
   async addRepository(url, key) {
     return this.mutate(async () => {
       const index = signedIndex(JSON.parse((await download(url, 2 * 1024 * 1024)).toString()), key)
@@ -247,7 +264,7 @@ export class ExtensionManager {
     sourceId.parse(id); await this.barrier
     const item = (await this.load()).installed[id]
     if (!item?.enabled) throw unavailable()
-    const allowed = ['health', 'search', 'browse', 'metadata', 'chapters', 'pages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser']
+    const allowed = ['health', 'search', 'browse', 'metadata', 'chapters', 'pages', 'chapterPages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser', 'threads']
     if (!allowed.includes(method) || (method !== 'health' && method !== 'metadata' && !item.manifest.capabilities.includes(method))) throw new Error('Source does not support this operation')
     let runner = this.runners.get(id)
     if (!runner || runner.closed) {

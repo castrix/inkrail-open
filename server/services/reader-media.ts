@@ -1,8 +1,11 @@
-import { baiduSettings } from './baidu-sync'
-import { redirectToBaidu, storedCdnUrl } from './baidu-cdn'
+import { deliveryFor, deliveryUrl, redirectDownload } from './cloud-delivery'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync } from 'node:fs'
+import { createInflateRaw } from 'node:zlib'
+import { Readable } from 'node:stream'
+import { currentMount } from './cloud-setup-state'
+import { memberFor } from './cloud-archive'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { Transform } from 'node:stream'
@@ -60,23 +63,76 @@ export async function serveStoredMedia(event: H3Event, stored: string) {
   const reference = storedMediaReference(stored)
   const media = readerMedia(reference.entry || reference.path)
   if (!media || media.mediaType === 'image') throw createError({ statusCode: 400, statusMessage: 'Not a playable media file' })
-  if ((await baiduSettings()).cdn) return redirectToBaidu(event, await storedCdnUrl(stored, false))
+  if (reference.archived && !existsSync(reference.path) && currentMount()?.mode === 'stream') {
+    const zip = await memberFor(reference)
+    if (!zip || zip.member.size > MAX_MEDIA) throw createError({ statusCode:404, statusMessage:'Archive media unavailable' })
+    return serveRange(event,zip.member.size,media.contentType,(start,end) =>
+      Readable.from(readMemberRange(zip.reader, zip.member, start, end)))
+  }
+  const url = await deliveryUrl(await deliveryFor(event), stored)
+  if (url) return redirectDownload(event, url)
   return serveLocalFile(event, await playableMediaPath(stored), media.contentType)
 }
 
 export async function serveLocalFile(event: H3Event, path: string, contentType: string) {
   const file = await stat(path)
+  return serveRange(event,file.size,contentType,(start,end) => createReadStream(path,{start,end}))
+}
+
+type ByteReader = { readUint8Array(offset: number, length: number): Promise<Uint8Array> | Uint8Array }
+type Entry = { start: number, size: number, compressedSize: number, method: number }
+
+// Normal ZIP video entries are stored. Seek straight to the requested bytes.
+// Deflated entries must be decoded from the beginning, but never held in RAM.
+export async function* readMemberRange(reader: ByteReader, member: Entry, start: number, end: number) {
+  async function* chunks(first: number, length: number) {
+    for (let n = 0; n < length; n += 1024 * 1024) {
+      const amount = Math.min(length-n,1024 * 1024)
+      const bytes = await reader.readUint8Array(member.start + first + n, amount)
+      if (bytes.length !== amount) throw new Error('Incomplete archive range')
+      yield bytes
+    }
+  }
+  if (member.method === 0) {
+    if (member.size !== member.compressedSize) throw new Error('Invalid archive member')
+    yield* chunks(start, end-start+1)
+    return
+  }
+  if (member.method !== 8 || member.compressedSize > MAX_MEDIA) throw new Error('Invalid compression')
+  const source = Readable.from(chunks(0,member.compressedSize))
+  const stream = createInflateRaw()
+  // Seeking stops the inflater mid-entry. Observe pipeline completion even
+  // when the consumer disconnects, so cancellation cannot escape as an error.
+  const transfer = pipeline(source, stream).then(() => null, (cause: Error) => cause)
+  let position = 0
+  try {
+    for await (const data of stream.iterator({ destroyOnReturn: false })) {
+      const next = position + data.length
+      if (next > member.size) throw new Error('Archive size mismatch')
+      if (next > start) yield data.subarray(Math.max(0,start-position), Math.min(data.length, end+1-position))
+      if (next > end) return
+      position = next
+    }
+    throw await transfer || new Error('Truncated archive')
+  } finally {
+    stream.destroy()
+    source.destroy()
+    await transfer
+  }
+}
+
+export function serveRange(event: H3Event, size: number, contentType: string, open: (start: number, end: number) => Readable, cacheControl = 'private, max-age=3600') {
   setHeader(event, 'content-type', contentType)
   setHeader(event, 'accept-ranges', 'bytes')
-  setHeader(event, 'cache-control', 'private, max-age=3600')
+  setHeader(event, 'cache-control', cacheControl)
   let range: ReturnType<typeof mediaRange>
-  try { range = mediaRange(getHeader(event, 'range'), file.size) }
+  try { range = mediaRange(getHeader(event, 'range'), size) }
   catch {
-    setResponseStatus(event, 416); setHeader(event, 'content-range', `bytes */${file.size}`)
+    setResponseStatus(event, 416); setHeader(event, 'content-range', `bytes */${size}`)
     return ''
   }
-  if (range) { setResponseStatus(event, 206); setHeader(event, 'content-range', `bytes ${range.start}-${range.end}/${file.size}`) }
-  setHeader(event, 'content-length', range ? range.end - range.start + 1 : file.size)
-  if (event.method === 'HEAD') return ''
-  return sendStream(event, createReadStream(path, range || {}))
+  if (range) { setResponseStatus(event, 206); setHeader(event, 'content-range', `bytes ${range.start}-${range.end}/${size}`) }
+  setHeader(event, 'content-length', range ? range.end - range.start + 1 : size)
+  if (event.method === 'HEAD' || !size) return ''
+  return sendStream(event, open(range?.start ?? 0,range?.end ?? size-1))
 }

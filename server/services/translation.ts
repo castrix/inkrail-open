@@ -1,3 +1,4 @@
+import { beginJob, cancelReaderJobs, checkCancellation, finishCancellation, withCancellation } from './job-cancellation'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import prisma from '~/server/lib/prisma'
@@ -30,10 +31,6 @@ export function translationConfig() {
   return { targetLanguage, model, reasoningEffort }
 }
 
-class TranslationCancelledError extends Error {
-  constructor() { super('Translation canceled by the owner.') }
-}
-
 const OUTPUT_SCHEMA = {
   type: 'object', additionalProperties: false,
   properties: {
@@ -60,26 +57,13 @@ const REPAIR_OUTPUT_SCHEMA = {
   required: ['translatedTitle', 'paragraphs']
 }
 
-export async function runCodex(workdir: string, prompt: string, model: string, reasoningEffort: string, jobId: string) {
-  const controller = new AbortController()
-  const checkCancellation = async () => {
-    try {
-      const current = await prisma.scrapeJob.findUnique({ where: { id: jobId }, select: { status: true } })
-      if (current?.status === 'CANCEL_REQUESTED') controller.abort()
-    } catch { /* A transient status-check failure should not stop a valid translation. */ }
-  }
-  await checkCancellation()
-  const cancelTimer = setInterval(() => { void checkCancellation() }, 750)
-  try {
-    const outputSchema = JSON.parse(await readFile(resolve(workdir, 'schema.json'), 'utf8'))
-    const result = await codexWorker.run({ cwd: workdir, prompt, model, effort: reasoningEffort, outputSchema, idleTimeoutMs: 3 * 60_000, signal: controller.signal })
-    // Validate before publishing the same result.json contract used by all job handlers.
-    JSON.parse(result.text)
-    await writeAtomic(resolve(workdir, 'result.json'), result.text)
-  } catch (error) {
-    if (controller.signal.aborted) throw new TranslationCancelledError()
-    throw error
-  } finally { clearInterval(cancelTimer) }
+export async function runCodex(workdir: string, prompt: string, model: string, reasoningEffort: string, jobId: string | string[]) {
+  const outputSchema = JSON.parse(await readFile(resolve(workdir, 'schema.json'), 'utf8'))
+  const result = await withCancellation(jobId, signal =>
+    codexWorker.run({ cwd: workdir, prompt, model, effort: reasoningEffort, outputSchema, idleTimeoutMs: 3 * 60_000, signal }))
+  // Validate before publishing the same result.json contract used by all job handlers.
+  JSON.parse(result.text)
+  await writeAtomic(resolve(workdir, 'result.json'), result.text)
 }
 
 export function extractSource(markdown: string) {
@@ -90,7 +74,8 @@ export function extractSource(markdown: string) {
 }
 
 export async function processTranslationJob(jobId: string) {
-  const job = await prisma.scrapeJob.update({ where: { id: jobId }, data: { status: 'RUNNING', startedAt: new Date(), attempts: { increment: 1 }, error: null } })
+  const job = await beginJob(jobId)
+  if (!job) return
   if (!job.novelId || !job.payload) throw new Error('Translation job is missing its novel or chapter')
   const chapter = await prisma.chapter.findUniqueOrThrow({ where: { id: job.payload }, include: { novel: true, translations: true } })
   const translation = chapter.translations.find(item => item.targetLanguage === chapter.novel.targetLanguage)
@@ -154,8 +139,7 @@ export async function processTranslationJob(jobId: string) {
       }
       result.glossarySuggestions!.push(...(part.glossarySuggestions || []))
     }
-    const currentJob = await prisma.scrapeJob.findUnique({ where: { id: job.id }, select: { status: true } })
-    if (currentJob?.status === 'CANCEL_REQUESTED') throw new TranslationCancelledError()
+    await checkCancellation(job.id)
     const paragraphs = result.paragraphs
     if (!paragraphs.length) throw new Error('Empty chapter translation')
     const warnings: string[] = []
@@ -188,16 +172,10 @@ export async function processTranslationJob(jobId: string) {
     ])
     await prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'COMPLETED', progress: 1, total: 1, completedAt: new Date() } })
   } catch (error) {
-    if (error instanceof TranslationCancelledError) {
-      await prisma.$transaction([
-        prisma.translation.update({ where: { id: translation.id }, data: { status: 'NOT_STARTED', error: null } }),
-        prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'CANCELED', error: null, completedAt: new Date() } })
-      ])
-      return
-    }
+    if (await finishCancellation(job.id)) return
     const message = error instanceof Error ? error.message : String(error)
     await prisma.translation.update({ where: { id: translation.id }, data: { status: 'FAILED', error: message } })
-    await prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'FAILED', error: message, completedAt: new Date() } })
+    await prisma.scrapeJob.updateMany({ where: { id: job.id, status: 'RUNNING' }, data: { status: 'FAILED', error: message, completedAt: new Date() } })
     throw error
   } finally {
     await rm(workdir, { recursive: true, force: true }).catch(() => undefined)
@@ -205,7 +183,8 @@ export async function processTranslationJob(jobId: string) {
 }
 
 export async function processTranslationRepairJob(jobId: string) {
-  const job = await prisma.scrapeJob.update({ where: { id: jobId }, data: { status: 'RUNNING', startedAt: new Date(), attempts: { increment: 1 }, error: null } })
+  const job = await beginJob(jobId)
+  if (!job) return
   if (!job.novelId || !job.payload) throw new Error('Translation repair job is missing its novel or chapter')
   const chapter = await prisma.chapter.findUniqueOrThrow({ where: { id: job.payload }, include: { novel: true, translations: true } })
   const translation = chapter.translations.find(item => item.targetLanguage === chapter.novel.targetLanguage)
@@ -239,8 +218,7 @@ export async function processTranslationRepairJob(jobId: string) {
       `REPAIR_INPUT=${JSON.stringify(input)}`
     ].join('\n')
     await runCodex(workdir, prompt, model, reasoningEffort, job.id)
-    const currentJob = await prisma.scrapeJob.findUnique({ where: { id: job.id }, select: { status: true } })
-    if (currentJob?.status === 'CANCEL_REQUESTED') throw new TranslationCancelledError()
+    await checkCancellation(job.id)
     const result = JSON.parse(await readFile(resolve(workdir, 'result.json'), 'utf8')) as CodexTranslationRepair
     if (!result.translatedTitle?.trim() || !Array.isArray(result.paragraphs) || !result.paragraphs.length || result.paragraphs.some(value => typeof value !== 'string' || !value.trim())) {
       throw new Error('Codex returned an empty or invalid repaired translation')
@@ -276,12 +254,9 @@ export async function processTranslationRepairJob(jobId: string) {
       prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'COMPLETED', progress: 1, total: 1, completedAt: new Date() } })
     ])
   } catch (error) {
-    if (error instanceof TranslationCancelledError) {
-      await prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'CANCELED', error: null, completedAt: new Date() } })
-      return
-    }
+    if (await finishCancellation(job.id)) return
     const message = error instanceof Error ? error.message : String(error)
-    await prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'FAILED', error: message, completedAt: new Date() } })
+    await prisma.scrapeJob.updateMany({ where: { id: job.id, status: 'RUNNING' }, data: { status: 'FAILED', error: message, completedAt: new Date() } })
     throw error
   } finally {
     await rm(workdir, { recursive: true, force: true }).catch(() => undefined)
@@ -292,17 +267,18 @@ export async function queueTranslationRepairsFromProgress(novelId: string, fromP
   const progress = fromPosition ? null : await prisma.readingProgress.findUnique({ where: { novelId }, include: { chapter: { select: { position: true } } } })
   const start = fromPosition || progress?.chapter.position
   if (!start) throw createError({ statusCode: 409, statusMessage: 'Start reading this novel before repairing translations' })
+  const { targetLanguage } = await prisma.novel.findUniqueOrThrow({ where: { id: novelId }, select: { targetLanguage: true } })
   const chapters = await prisma.chapter.findMany({
     where: {
       novelId, position: { gte: start }, scrapeStatus: 'COMPLETED', kind: { not: 'ANNOUNCEMENT' },
-      translations: { some: { outputPath: { not: null }, status: { in: ['TRANSLATED', 'NEEDS_REVIEW', 'APPROVED'] } } }
+      translations: { some: { targetLanguage, outputPath: { not: null }, status: { in: ['TRANSLATED', 'NEEDS_REVIEW', 'APPROVED'] } } }
     },
     orderBy: { position: 'asc' }
   })
   if (chapters.length) await queueEncyclopediaScans(novelId, chapters.map(chapter => chapter.id), { retryFailed: false })
   let queued = 0
   for (const chapter of chapters) {
-    const existing = await prisma.scrapeJob.findFirst({ where: { novelId, type: 'REPAIR_TRANSLATION', payload: chapter.id, status: { in: ['PENDING', 'RUNNING'] } } })
+    const existing = await prisma.scrapeJob.findFirst({ where: { novelId, type: 'REPAIR_TRANSLATION', payload: chapter.id, status: { in: ['PENDING', 'RUNNING', 'CANCEL_REQUESTED', 'PAUSED'] } } })
     if (existing) continue
     await prisma.scrapeJob.create({ data: { novelId, type: 'REPAIR_TRANSLATION', payload: chapter.id, total: 1 } })
     queued += 1
@@ -314,6 +290,7 @@ export async function queueNovelTranslations(novelId: string, chapterIds?: strin
   if (options.regenerate && !chapterIds?.length) {
     throw createError({ statusCode: 400, statusMessage: 'Regeneration requires at least one chapter' })
   }
+  const { targetLanguage } = await prisma.novel.findUniqueOrThrow({ where: { id: novelId }, select: { targetLanguage: true } })
   const eligibleStatuses = options.regenerate
     ? ['NEEDS_REVIEW']
     : ['NOT_STARTED', 'FAILED', 'SOURCE_CHANGED']
@@ -330,20 +307,35 @@ export async function queueNovelTranslations(novelId: string, chapterIds?: strin
       ...(progress ? { position: { gte: progress.chapter.position } } : {}),
       scrapeStatus: 'COMPLETED',
       kind: { not: 'ANNOUNCEMENT' },
-      translations: { some: { status: { in: eligibleStatuses } } }
+      OR: [
+        { translations: { some: { targetLanguage, status: { in: eligibleStatuses } } } },
+        ...(!options.regenerate ? [{ translations: { none: { targetLanguage } } }] : [])
+      ]
     },
+    select: { id: true },
     orderBy: { position: 'asc' }
   })
   if (chapters.length) await queueEncyclopediaScans(novelId, chapters.map(chapter => chapter.id), { retryFailed: false })
   let queued = 0
   for (const chapter of chapters) {
-    const existing = await prisma.scrapeJob.findFirst({ where: { novelId, type: 'TRANSLATE_CHAPTER', payload: chapter.id, status: { in: ['PENDING', 'RUNNING'] } } })
-    if (existing) continue
-    await prisma.$transaction([
-      prisma.translation.update({ where: { chapterId_targetLanguage: { chapterId: chapter.id, targetLanguage: 'id' } }, data: { status: 'QUEUED', error: null } }),
-      prisma.scrapeJob.create({ data: { novelId, type: 'TRANSLATE_CHAPTER', payload: chapter.id, total: 1 } })
-    ])
-    queued += 1
+    // A worker, a manual request and a resumed download may race. Reserve
+    // the same language row the reader and translator will actually use.
+    const created = await prisma.$transaction(async tx => {
+      const task = { novelId, type: 'TRANSLATE_CHAPTER', payload: chapter.id }
+      if (await tx.scrapeJob.findFirst({ where: { ...task, status: { in: ['PENDING', 'RUNNING', 'CANCEL_REQUESTED', 'PAUSED'] } }, select: { id: true } })) return false
+      const key = { chapterId: chapter.id, targetLanguage }
+      const row = await tx.translation.findUnique({ where: { chapterId_targetLanguage: key }, select: { id: true, status: true } })
+      if (row) {
+        if (!eligibleStatuses.includes(row.status)) return false
+        await tx.translation.update({ where: { id: row.id }, data: { status: 'QUEUED', error: null } })
+      } else {
+        if (options.regenerate) return false
+        await tx.translation.create({ data: { ...key, status: 'QUEUED' } })
+      }
+      await tx.scrapeJob.create({ data: { ...task, total: 1 } })
+      return true
+    })
+    if (created) queued += 1
   }
   return queued
 }
@@ -367,28 +359,4 @@ export async function prioritizeChapterTranslation(chapterId: string) {
   return { jobId: job.id, priority, ahead }
 }
 
-export async function cancelTranslationJobs(options: { jobIds?: string[], chapterIds?: string[] }) {
-  const jobs = await prisma.scrapeJob.findMany({
-    where: {
-      type: { in: ['TRANSLATE_CHAPTER', 'REPAIR_TRANSLATION', 'RECONCILE_DICTIONARY'] },
-      status: { in: ['PENDING', 'RUNNING', 'CANCEL_REQUESTED'] },
-      ...(options.jobIds?.length ? { id: { in: options.jobIds } } : {}),
-      ...(options.chapterIds?.length ? { payload: { in: options.chapterIds } } : {})
-    }
-  })
-  let canceled = 0
-  let requested = 0
-  for (const job of jobs) {
-    if (job.status === 'RUNNING' || job.status === 'CANCEL_REQUESTED') {
-      if (job.status === 'RUNNING') await prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'CANCEL_REQUESTED' } })
-      requested += 1
-      continue
-    }
-    await prisma.$transaction([
-      prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'CANCELED', completedAt: new Date(), error: null } }),
-      ...(job.type === 'TRANSLATE_CHAPTER' && job.payload ? [prisma.translation.updateMany({ where: { chapterId: job.payload, status: 'QUEUED' }, data: { status: 'NOT_STARTED', error: null } })] : [])
-    ])
-    canceled += 1
-  }
-  return { canceled, cancellationRequested: requested }
-}
+export { cancelReaderJobs as cancelTranslationJobs }

@@ -1,10 +1,12 @@
+import { queueEstimates } from '../../services/job-estimates'
+import { jobMessage } from '../../services/job-log'
 import { finishedJobStates } from '../../../shared/utils/job-payload'
 import { z } from 'zod'
+import { activelyWorking as isWorking, cancelKey, cancelGroups } from '~/server/services/job-cancellation'
 import prisma from '~/server/lib/prisma'
 import { jobCategory, categoryTypes, resumePolicy, resumableStatuses, visibleJobProgress } from '~/server/services/job-queue'
 
 const historyPageSize = 5
-const isWorking = (status: string, updatedAt: Date) => ['RUNNING', 'CANCEL_REQUESTED'].includes(status) && updatedAt.getTime() >= Date.now() - 30_000
 const statusPriority = (status: string, updatedAt: Date) => {
   if (isWorking(status, updatedAt)) return 0
   if (status === 'WAITING_FOR_ACCESS' || ['RUNNING', 'CANCEL_REQUESTED'].includes(status)) return 1
@@ -46,7 +48,7 @@ export default defineEventHandler(async (event) => {
     }
     return left.createdAt.getTime() - right.createdAt.getTime()
   })
-  const canResume = await resumePolicy(all)
+  const [canResume, plan] = await Promise.all([resumePolicy(all), queueEstimates()])
   const resumable = all.filter(canResume).length
   const attention = all.filter(job => resumableStatuses.includes(job.status) ||
     (['RUNNING', 'CANCEL_REQUESTED'].includes(job.status) && !isWorking(job.status, job.updatedAt))).length
@@ -62,8 +64,9 @@ export default defineEventHandler(async (event) => {
   ]))
   const total = all.length + historyCount
   return {
-    category: query.category, resumable, attention,
-    items: items.map(job => ({ ...job, canResume: canResume(job), isWorking: isWorking(job.status, job.updatedAt), chapter: job.payload ? chapterTitles.get(job.payload) || null : null })),
+    estimate:plan?.summary, category: query.category, resumable, attention, cancelGroups:cancelGroups(all),
+    stopping:all.some(job => job.status === 'CANCEL_REQUESTED' && !cancelKey(job)),
+    items: items.map(job => ({ ...job, estimate:plan?.estimates.get(job.id), error:jobMessage(job.error) || null, cancelKey:cancelKey(job), canResume: canResume(job), isWorking: isWorking(job.status, job.updatedAt), chapter: job.payload ? chapterTitles.get(job.payload) || null : null })),
     total, counts, queueTotal: all.length, hasMore: all.length > query.limit,
     history: { page, pageSize: historyPageSize, pageCount, total: historyCount }
   }

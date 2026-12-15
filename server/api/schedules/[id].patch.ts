@@ -1,14 +1,28 @@
 import { z } from 'zod'
 import prisma from '~/server/lib/prisma'
-import { nextZonedRun, validTimezone } from '~/shared/utils/scheduler'
+import { nextZonedRun } from '~/shared/utils/scheduler'
+import { checkSyncMode, syncFields } from '~/server/services/schedule-settings'
 
-const input = z.object({ enabled: z.boolean().optional(), timezone: z.string().refine(validTimezone, 'Choose a valid IANA timezone').optional(), localTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional() }).refine(value => value.enabled !== undefined || value.localTime !== undefined || value.timezone !== undefined)
+const input = syncFields.partial().extend({ enabled: z.boolean().optional() })
+  .refine(value => Object.keys(value).length > 0)
 
 export default defineEventHandler(async (event) => {
   const id = z.string().min(1).parse(getRouterParam(event, 'id'))
-  const body = input.parse(await readBody(event))
-  const current = await prisma.novelSyncSchedule.findUnique({ where: { id } })
+  const body = await readValidatedBody(event, input.parse)
+  const current = await prisma.novelSyncSchedule.findUnique({
+    where: { id }, select: { localTime: true, timezone: true, novel: { select: { mediaType: true } } }
+  })
   if (!current) throw createError({ statusCode: 404, statusMessage: 'Schedule not found' })
-  const localTime = body.localTime || current.localTime
-  return prisma.novelSyncSchedule.update({ where: { id }, data: { ...body, ...(body.localTime || body.timezone || body.enabled === true ? { nextRunAt: nextZonedRun(localTime, body.timezone || current.timezone) } : {}), ...(body.enabled === true ? { error: null } : {}) } })
+  checkSyncMode(current.novel.mediaType, body.translateAfterDownload)
+  const localTime = body.localTime ?? current.localTime
+  const timezone = body.timezone ?? current.timezone
+  const reschedule = body.enabled === true || localTime !== current.localTime || timezone !== current.timezone
+  return prisma.novelSyncSchedule.update({
+    where: { id },
+    data: {
+      ...body,
+      ...(reschedule ? { nextRunAt: nextZonedRun(localTime, timezone) } : {}),
+      ...(body.enabled === true ? { error: null } : {})
+    }
+  })
 })

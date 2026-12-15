@@ -22,12 +22,18 @@ const expanded = ref(false)
 const overflows = ref(false)
 const synopsisId = useId()
 let observer: ResizeObserver | undefined
+let resizeFrame = 0
 function measure() {
   const el = synopsis.value
   overflows.value = !!el && el.scrollHeight > parseFloat(getComputedStyle(el).lineHeight) * 2 + 1
 }
 onMounted(() => {
-  observer = new ResizeObserver(measure)
+  // Showing the expansion link changes the height of the observed gallery
+  // container. Let WebKit finish delivering the current resize first.
+  observer = new ResizeObserver(() => {
+    cancelAnimationFrame(resizeFrame)
+    resizeFrame = requestAnimationFrame(measure)
+  })
   watch(synopsis, (el, prev) => {
     if (prev) observer?.unobserve(prev)
     if (el) observer?.observe(el)
@@ -35,14 +41,17 @@ onMounted(() => {
   }, { immediate: true, flush: 'post' })
 })
 watch(() => props.description, () => { expanded.value = false; measure() }, { flush: 'post' })
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  cancelAnimationFrame(resizeFrame)
+})
 </script>
 
 <template>
   <section class="overview">
     <div class="identity">
       <div v-if="cover" class="backdrop" aria-hidden="true"><canvas :key="cover" ref="backdrop" /></div>
-      <BookCover :src="cover" :title="title" class="cover" @ready="paintBackdrop" />
+      <BookCover priority :src="cover" :title="title" class="cover" @ready="paintBackdrop" />
       <div class="metadata">
         <h1>{{ title }}</h1>
         <slot name="metadata" />

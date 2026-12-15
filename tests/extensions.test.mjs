@@ -26,6 +26,36 @@ test('rejects tampered indexes, incompatible manifests, and unsafe package paths
  }
 })
 
+test('native runner keeps large concurrent image frames intact across stdout chunks', async () => {
+ await mkdir('work', {recursive:true})
+ const root = await mkdtemp(resolve('work','extensions-media-test-'))
+ const manager = new ExtensionManager(root)
+ try {
+  const state = await manager.load()
+  const directory = 'sample'
+  const path = resolve(root,'extensions/packages',directory)
+  await mkdir(path,{recursive:true})
+  await writeFile(resolve(path,'index.mjs'), `export default {
+   metadata: async ({id}) => ({sourceNovelId:id,titleOriginal:'Test'}),
+   asset: async ({value, size}) => ({base64:Buffer.alloc(size,value).toString('base64')})
+  }`)
+  const m = manifestSchema.parse({ ...manifest('1.0.0'), capabilities:['asset'] })
+  state.installed.example = { manifest:m, directory, enabled:true, config:{}, publisher:key }
+  await manager.save(state)
+  const sizes = [3*1024*1024+17, 17, 128*1024-1, 3501, 0, 1024*1024+3, 9]
+  const results = await Promise.all(sizes.map((size,value)=>manager.invoke('example','asset',{value,size})))
+  for (const [value,size] of sizes.entries()) {
+   const actual = Buffer.from(results[value].base64,'base64')
+   assert.equal(actual.length,size)
+   assert(actual.equals(Buffer.alloc(size,value)))
+  }
+  assert.equal((await manager.invoke('example','metadata',{id:'after'})).sourceNovelId,'after')
+ } finally {
+  manager.close()
+  await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100})
+ }
+})
+
 test('MangaDex private environment credentials reach only its runner and are not listed or persisted', async () => {
  await mkdir('work', { recursive: true }); const root = await mkdtemp(resolve('work', 'extensions-auth-test-'))
  const manager = new ExtensionManager(root)

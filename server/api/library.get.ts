@@ -1,3 +1,4 @@
+import { extensionManager } from '../services/extensions'
 import { isBridgeSource } from '../../shared/utils/tachiyomi'
 import { allListingScope, libraryVisibility, listingScope } from '../services/library-visibility'
 import { libraryProgress } from '../services/library-progress'
@@ -50,17 +51,19 @@ export default defineEventHandler(async (event) => {
   })
   const hasMore = rows.length > query.limit
   const page = rows.slice(0, query.limit), ids = page.map(row => row.id)
-  const [progress, translations, { cdn }] = await Promise.all([
+  const [progress, translations, { cdn, provider }, sources] = await Promise.all([
     libraryProgress(ids),
     !ids.length || query.stats === '0' ? [] : prisma.$queryRaw<Array<{ novelId: string, count: bigint }>>(Prisma.sql`SELECT c.novelId, COUNT(*) AS count FROM Translation t JOIN Chapter c ON c.id = t.chapterId WHERE c.novelId IN (${Prisma.join(ids)}) AND t.status IN (${Prisma.join(translatedStatuses)}) GROUP BY c.novelId`),
-    baiduSettings()
+    baiduSettings(),
+    page.some(row => row.mediaType === 'MANGA') ? extensionManager().sources() : []
   ])
+  const chapterSources = new Set(sources.filter((s: any) => s.capabilities.includes('chapterPages')).map((s: any) => s.id))
   const translatedMap = new Map(translations.map(x => [x.novelId, Number(x.count)]))
   const items = page.map(({ tagsJson, coverPath, libraryEntries, updatedAt, ...row }) => ({
-    ...row, tags: tagsOf(tagsJson), chapterCount: (row.mediaType === 'MANGA' ? progress.pages : progress.chapters).get(row.id)?.total ?? 0,
+    ...row, ...(chapterSources.has(row.sourceSite) ? { deferredChapters: true } : {}), tags: tagsOf(tagsJson), chapterCount: (row.mediaType === 'MANGA' ? progress.pages : progress.chapters).get(row.id)?.total ?? 0,
     scrapedCount: progress.chapters.get(row.id)?.completed ?? 0, downloadedPageCount: progress.pages.get(row.id)?.completed ?? 0,
     translatedCount: query.stats === '0' ? undefined : translatedMap.get(row.id) || 0,
-    coverUrl: coverPath || ((cdn || isBridgeSource(row.sourceSite)) && row.coverUrl) ? `/api/novels/${row.id}/cover?v=${updatedAt.getTime()}${cdn ? '&size=grid' : ''}` : row.coverUrl,
+    coverUrl: coverPath || ((cdn || isBridgeSource(row.sourceSite)) && row.coverUrl) ? `/api/novels/${row.id}/cover?v=${updatedAt.getTime()}${cdn ? '&size=grid&delivery=' + provider : ''}` : row.coverUrl,
     libraries: libraryEntries.map(x => x.library)
   }))
   const last = page.at(-1)

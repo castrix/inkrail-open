@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import prisma from '../server/lib/prisma'
 import * as extensions from '../server/services/extensions'
+import * as jobControl from '../server/services/job-cancellation'
 import { imageContentType, imageFormat } from '../server/utils/image-format'
 import { processTorrentDownloadJob, torrentInfoHash } from '../server/services/torrent-download'
 
@@ -34,9 +35,11 @@ describe('source-directed torrent handoff', () => {
     vi.stubEnv('INKRAIL_QBITTORRENT_URL','http://127.0.0.1:5000')
     vi.stubEnv('INKRAIL_QBITTORRENT_USERNAME','')
     vi.stubEnv('INKRAIL_QBITTORRENT_PASSWORD','')
-    const update = vi.spyOn(prisma.scrapeJob,'update').mockResolvedValue({
-      novelId:'gallery', payload:JSON.stringify({ ...fixture, torrent:{ seeds:3 } })
-    } as any)
+    const job = { id:'j', status:'RUNNING', novelId:'gallery', payload:JSON.stringify({ ...fixture, torrent:{ seeds:3 } }) }
+    vi.spyOn(prisma.scrapeJob,'updateManyAndReturn').mockResolvedValue([job] as any)
+    vi.spyOn(prisma.scrapeJob,'findUniqueOrThrow').mockResolvedValue(job as any)
+    vi.spyOn(jobControl,'finishCancellation').mockResolvedValue(false)
+    vi.spyOn(prisma.scrapeJob,'update').mockResolvedValue(job as any)
     const route = vi.spyOn(prisma.scrapeJob,'updateMany').mockResolvedValue({ count:1 })
     vi.spyOn(prisma.novel,'findUniqueOrThrow').mockResolvedValue({
       id:'gallery', sourceSite:fixture.source, sourceNovelId:fixture.sourceNovelId, sourceUrl:'https://example.org/book'
@@ -46,7 +49,7 @@ describe('source-directed torrent handoff', () => {
     })
     const request = vi.fn().mockResolvedValueOnce(new Response('v5.1.0'))
     vi.stubGlobal('fetch',request)
-    return { update, route, invoke, request }
+    return { route, invoke, request }
   }
 
   afterEach(async () => {
@@ -72,7 +75,10 @@ describe('source-directed torrent handoff', () => {
     request.mockResolvedValueOnce(new Response('v5.1.0')).mockResolvedValueOnce(Response.json([done]))
       .mockResolvedValueOnce(Response.json([done])).mockResolvedValueOnce(Response.json([{name:'../outside.jpg',progress:1}]))
     await expect(processTorrentDownloadJob('j', manifest)).rejects.toThrow('escaped')
-    expect(route).not.toHaveBeenCalled()
+    expect(route).toHaveBeenCalledTimes(1)
+    expect(route).toHaveBeenCalledWith({ where:{id:'j',status:'RUNNING'},
+      data:expect.objectContaining({status:'FAILED',error:expect.stringContaining('escaped')}) })
+    expect(route.mock.calls[0]![0].data).not.toHaveProperty('type')
   })
 
   it('switches only after sustained zero progress with no seeds, even if the listing advertised seeds', async () => {
@@ -95,7 +101,10 @@ describe('source-directed torrent handoff', () => {
     request.mockReset().mockRejectedValueOnce(new Error('Connection refused'))
     await expect(processTorrentDownloadJob('j', {capabilities:['torrent']})).rejects.toThrow('Connection refused')
     expect(invoke).toHaveBeenCalledWith(fixture.source,'torrent',{id:'book'})
-    expect(route).not.toHaveBeenCalled()
+    expect(route).toHaveBeenCalledTimes(1)
+    expect(route).toHaveBeenCalledWith({ where:{id:'j',status:'RUNNING'},
+      data:expect.objectContaining({status:'FAILED',error:'qBittorrent unavailable: Connection refused'}) })
+    expect(route.mock.calls[0]![0].data).not.toHaveProperty('type')
   })
 
   it('preserves the image format of a page addressed by an opaque URL', () => {

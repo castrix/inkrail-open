@@ -1,8 +1,9 @@
-import { baiduSettings } from '~/server/services/baidu-sync'
-import { redirectToBaidu, sourceCdnUrl } from '~/server/services/baidu-cdn'
+import { deliveryFor, redirectDownload } from '~/server/services/cloud-delivery'
+import { sourceCdnUrl } from '~/server/services/baidu-cdn'
 import { fetchSourceMetadata } from '~/server/services/sources'
 import { sourceAsset } from '~/server/services/extensions'
-import { cachedCoverImage } from '~/server/services/source-cover-images'
+import { cachedCoverImage, cachedPreviewImage, acceptsWebp } from '~/server/services/source-cover-images'
+import { isBridgeSource } from '~/shared/utils/tachiyomi'
 import { sourceCover } from '~/server/services/source-cover-cache'
 export default defineEventHandler(async event => {
   const source = getRouterParam(event, 'source')!, id = getRouterParam(event, 'id')!
@@ -20,9 +21,13 @@ export default defineEventHandler(async event => {
       return sourceAsset(source, details.coverUrl || url, details.sourceUrl)
     }
   }
-  if ((await baiduSettings()).cdn) return redirectToBaidu(event, await sourceCdnUrl(JSON.stringify([source, id, 'cover']), url, load))
+  const delivery = await deliveryFor(event)
+  if (delivery.cdn && delivery.provider === 'baidu') return redirectDownload(event, await sourceCdnUrl(JSON.stringify([source, id, 'cover']), url, load))
   const referer = cached?.referer || metadata?.sourceUrl
-  const image = await cachedCoverImage(JSON.stringify([source, id, url, referer]), async () => {
+  const preview = !isBridgeSource(source) && getQuery(event).thumb === '1'
+  if (preview) setHeader(event, 'vary', 'Accept')
+  const cache = preview && acceptsWebp(getHeader(event, 'accept')) ? cachedPreviewImage : cachedCoverImage
+  const image = await cache(JSON.stringify([source, id, url, referer]), async () => {
     const binary = await load()
     const sharp = (await import('sharp')).default
     const info = await sharp(binary).metadata()

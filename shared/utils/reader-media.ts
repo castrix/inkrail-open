@@ -8,3 +8,14 @@ export function readerMedia(name: string): { mediaType: ReaderMediaType, content
   const imageTypes: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', avif: 'image/avif', gif: 'image/gif' }
   if (imageTypes[extension]) return { mediaType: 'image', contentType: imageTypes[extension] }
 }
+
+type Timestamp = Date | string | number | null
+
+// A thumbnail and the same full page have identical bytes. Use one cache
+// key whether the timestamp came from Prisma or a JSON directory response.
+export function savedPageUrl(page: { id: string, downloadedAt?: Timestamp, updatedAt?: Timestamp }, media: ReaderMediaType = 'image') {
+  const stamp = page.downloadedAt ?? page.updatedAt
+  const time = typeof stamp === 'string' ? Date.parse(stamp) : stamp instanceof Date ? stamp.getTime() : stamp
+  const version = time != null && Number.isFinite(time) ? time : encodeURIComponent(String(stamp ?? ''))
+  return '/api/manga/pages/' + encodeURIComponent(page.id) + (media === 'image' ? '/image?v=' : '/media?v=') + version
+}

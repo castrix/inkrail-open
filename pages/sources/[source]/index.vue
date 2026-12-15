@@ -171,7 +171,7 @@ async function hydrateResults(key: string, targetPage: number, items: any[]) {
   const deferred = items.filter(item => item.deferred)
   if (!deferred.length) return
   let cursor = 0
-  await Promise.all(Array.from({ length: Math.min(4, deferred.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(source === 'hitomi' ? 6 : 4, deferred.length) }, async () => {
     while (!signal.aborted && mounted && activeKey === key && cursor < deferred.length) {
       const item = deferred[cursor++]
       try {
@@ -293,6 +293,7 @@ onMounted(() => {
 
 async function initializeCatalog() {
   saveBrowse({ last: source })
+  if (manifest.value?.capabilities?.includes('threads')) return
   // Start a title link on page one, without a previous search's hidden filters.
   const match = metadata.value
   if (match) {
@@ -342,7 +343,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="catalog mx-auto max-w-7xl px-3 pb-24 pt-2 sm:px-5 sm:pt-4">
+  <ForumThreads v-if="manifest?.capabilities?.includes('threads')" :key="source" :manifest="manifest" />
+  <div v-else class="catalog mx-auto max-w-7xl px-3 pb-24 pt-2 sm:px-5 sm:pt-4">
     <NuxtLink class="inline-flex min-h-8 items-center gap-1 text-sm text-gold" to="/sources"><ActionIcon name="back" /> All sources</NuxtLink>
     <template v-if="!manifest && (sourcesStatus === 'pending' || sourcesStatus === 'idle')">
       <div class="catalog-placeholder">

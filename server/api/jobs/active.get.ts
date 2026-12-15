@@ -1,18 +1,21 @@
+import { jobMessage } from '../../services/job-log'
+import { queueEstimates } from '../../services/job-estimates'
 import { visibleJobProgress } from '~/server/services/job-queue'
 import prisma from '~/server/lib/prisma'
 
-export default defineEventHandler(async () => {
+export default defineEventHandler(async event => {
   const heartbeatCutoff = new Date(Date.now() - 30_000)
   const where = { OR: [
       { status: { in: ['WAITING_FOR_ACCESS', 'PENDING', 'PAUSED'] } },
       { status: { in: ['RUNNING', 'CANCEL_REQUESTED'] }, updatedAt: { gte: heartbeatCutoff } }
     ] }
   const include = { novel: { select: { titleOriginal: true, slug: true, mediaType: true, sourceSite: true } } } as const
-  const [active, queued, paused, groups] = await Promise.all([
+  const [active, queued, paused, groups, plan] = await Promise.all([
     prisma.scrapeJob.findMany({ where: { AND: [where, { status: { notIn: ['PENDING', 'PAUSED'] } }] }, include, take: 30, orderBy: { startedAt: 'asc' } }),
     prisma.scrapeJob.findMany({ where: { status: 'PENDING' }, include, take: 10, orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }] }),
     prisma.scrapeJob.findMany({ where: { status: 'PAUSED' }, include, take: 10, orderBy: { createdAt: 'asc' } }),
-    prisma.scrapeJob.groupBy({ by: ['status', 'type'], where, _count: { _all: true } })
+    prisma.scrapeJob.groupBy({ by: ['status', 'type'], where, _count: { _all: true } }),
+    getQuery(event).estimates === '1' ? queueEstimates() : undefined
   ])
   const jobs = await visibleJobProgress([...active, ...paused, ...queued])
   const count = (statuses: string[], types?: string[]) => groups.filter(group => statuses.includes(group.status) && (!types || types.includes(group.type))).reduce((sum, group) => sum + group._count._all, 0)
@@ -21,9 +24,9 @@ export default defineEventHandler(async () => {
     where: { id: { in: translationChapterIds } },
     select: { id: true, position: true, titleOriginal: true, titleTranslated: true }
   })).map(chapter => [chapter.id, chapter]))
-  const items = jobs.map(job => ({ ...job, chapter: job.payload ? chapterTitles.get(job.payload) || null : null }))
+  const items = jobs.map(job => ({ ...job, error:jobMessage(job.error) || null, estimate:plan?.estimates.get(job.id), chapter: job.payload ? chapterTitles.get(job.payload) || null : null }))
   return {
-    items,
+    items, estimate:plan?.summary,
     queued: count(['PENDING']),
     blocked: count(['PAUSED', 'WAITING_FOR_ACCESS']),
     total: groups.reduce((sum, group) => sum + group._count._all, 0),

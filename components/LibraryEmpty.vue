@@ -1,17 +1,20 @@
 <script setup lang="ts">
 const props = defineProps<{
   all: boolean
+  fresh?: boolean
   filtered: boolean
   hidden: boolean
   displayLimited: boolean
 }>()
 defineEmits<{ filters: [], clear: [] }>()
 const heading = computed(() => {
+  if (props.fresh) return 'Your library starts here'
   if (props.filtered) return 'No matching titles'
   if (props.all) return 'No titles in All'
   return props.hidden ? 'No visible titles' : 'Nothing on this shelf yet'
 })
 const guidance = computed(() => {
+  if (props.fresh) return 'Browse for a new read or bring your shelves over from a cloud backup.'
   if (props.filtered) return 'Try another search or check your filters.'
   if (props.all || props.hidden) return 'Filters may be hiding some titles.'
   return 'Open a title in Browse and add it to this library.'
@@ -68,7 +71,11 @@ const guidance = computed(() => {
     </svg>
     <h2 id="empty-shelf-title">{{ heading }}</h2>
     <p>{{ guidance }}</p>
-    <div class="empty-actions">
+    <div v-if="fresh" class="empty-actions">
+      <NuxtLink class="btn btn-primary" to="/sources"><ActionIcon name="browse" /> Browse sources</NuxtLink>
+      <NuxtLink class="btn btn-quiet" to="/cloud-backup"><ActionIcon name="cloud" /> Restore from cloud</NuxtLink>
+    </div>
+    <div v-else class="empty-actions">
       <button v-if="all" class="btn btn-primary" aria-haspopup="dialog" @click="$emit('filters')"><ActionIcon name="filter" /> Check filters</button>
       <button v-if="filtered" class="btn" :class="all ? 'btn-quiet' : 'btn-primary'" @click="$emit('clear')">Clear filters</button>
       <NuxtLink v-else-if="hidden || (all && displayLimited)" class="btn btn-quiet" to="/settings#display"><ActionIcon name="settings" /> Display settings</NuxtLink>

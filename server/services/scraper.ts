@@ -1,6 +1,9 @@
+import { createError } from 'h3'
+import { beginJob, checkCancellation, finishCancellation } from './job-cancellation'
+import { indexNovelChapters } from './novel-indexing'
 import { jobFailure, unavailableChapter } from './job-error'
 import { payloadChapterIds, torrentFallbackReason, unfinishedChapterStates } from '../../shared/utils/job-payload'
-import { queueMetadata } from './novel-metadata'
+import { queueMetadata, refreshTranslation } from './novel-metadata'
 import { isBridgeSource } from '../../shared/utils/tachiyomi'
 import { queueExtensionChapters, prepareExtensionDownload, deferredJobChapter } from './tachiyomi/chapters'
 import { rememberNovelDirectory } from './novel-directory'
@@ -19,6 +22,8 @@ import { queueNovelTranslations } from './translation'
 import type { MangaMetadata } from '~/shared/scraper/types'
 import { refreshSourceDownloadPages } from './source-download'
 import { paceDownload } from './download-settings'
+import { downloadBatch, transferFailure } from './download-batch'
+import { reservedDownloadStates } from './manga-job-scope'
 import { queueTorrentDownload } from './torrent-download'
 
 function titleFields(metadata: NovelMetadata): NovelMetadata {
@@ -40,7 +45,11 @@ export async function upsertSourceNovel(input: NovelMetadata & { language?: stri
   if (manifest.mediaType !== 'NOVEL') throw new Error('Expected a novel source')
   const metadata = { ...titleFields(input), sourceLanguage: input.language || manifest.sourceLanguage, tagsJson: input.tags ? JSON.stringify(input.tags) : undefined }
   const existing = await prisma.novel.findUnique({ where: { sourceSite_sourceNovelId: { sourceSite: metadata.sourceSite, sourceNovelId: metadata.sourceNovelId } } })
-  if (existing) return prisma.novel.update({ where: { id: existing.id }, data: metadata })
+  if (existing) {
+    const current = await prisma.novel.update({ where: { id: existing.id }, data: metadata })
+    await refreshTranslation(existing, current)
+    return current
+  }
   return prisma.novel.create({ data: { ...metadata, targetLanguage: process.env.TRANSLATION_TARGET_LANGUAGE || 'English', slug: await availableSlug(metadata) } })
 }
 
@@ -70,7 +79,8 @@ export async function cacheMangaCover(novel: Awaited<ReturnType<typeof upsertAdu
   for (const sourceUrl of candidates) {
     try {
       const binary = await sourceAsset(novel.sourceSite, sourceUrl, headers.referer)
-      const coverPath = mangaCoverPath(novel, sourceUrl)
+      const locator = !isBridgeSource(novel.sourceSite) && sourceUrl.includes('#inkrail-page=')
+      const coverPath = mangaCoverPath(novel, sourceUrl, locator ? binary : undefined)
       await writeAtomic(coverPath, binary)
       return prisma.novel.update({ where: { id: novel.id }, data: { coverPath } })
     } catch (error) { lastError = error }
@@ -107,43 +117,21 @@ export async function bookmarkHitomiGallery(sourceNovelId: string, libraryId?: s
 }
 
 export async function syncSourceDirectory(source: string, sourceNovelId: string, options: { translateNewChapters?: boolean } = {}) {
-  const metadata = await fetchSourceMetadata(source, sourceNovelId)
+  const [metadata, { parsed, transport }] = await Promise.all([
+    fetchSourceMetadata(source, sourceNovelId),
+    fetchSourceDirectory(source, sourceNovelId)
+  ])
   const novel = await upsertSourceNovel(metadata)
-  const { parsed, transport } = await fetchSourceDirectory(source, sourceNovelId)
-  rememberNovelDirectory(novel.id, parsed.chapters)
-  const existing = new Set((await prisma.chapter.findMany({
-    where: { novelId: novel.id },
-    select: { sourceChapterId: true }
-  })).map(chapter => chapter.sourceChapterId))
-
-  const chapters = await prisma.$transaction(parsed.chapters.map(chapter => prisma.chapter.upsert({
-    where: { novelId_sourceChapterId: { novelId: novel.id, sourceChapterId: chapter.sourceChapterId } },
-    create: { novelId: novel.id, ...chapter, scrapeStatus: 'NOT_DOWNLOADED' },
-    update: { sourceUrl: chapter.sourceUrl, position: chapter.position, titleOriginal: chapter.titleOriginal, kind: chapter.kind }
-  })))
-  const addedSourceIds = new Set(parsed.chapters.filter(chapter => !existing.has(chapter.sourceChapterId)).map(chapter => chapter.sourceChapterId))
-  const addedChapters = chapters.filter(chapter => addedSourceIds.has(chapter.sourceChapterId) && chapter.scrapeStatus !== 'COMPLETED')
-  const activeJobs = await prisma.scrapeJob.findMany({
-    where: { novelId: novel.id, type: 'SCRAPE_CHAPTERS', status: { in: ['PENDING', 'RUNNING', 'WAITING_FOR_ACCESS'] } },
-    select: { payload: true }
+  const { added, chapterIds, job } = await indexNovelChapters(novel.id, parsed.chapters, {
+    sync:true, translate:options.translateNewChapters === true
   })
-  const legacyBulkActive = activeJobs.some(job => payloadChapterIds(job.payload) === null)
-  const activeIds = new Set(activeJobs.flatMap(job => payloadChapterIds(job.payload) || []))
-  const queued = legacyBulkActive ? [] : addedChapters.filter(chapter => !activeIds.has(chapter.id))
-  const job = queued.length ? await prisma.$transaction(async transaction => {
-    const chapterIds = queued.map(chapter => chapter.id)
-    await transaction.chapter.updateMany({ where: { id: { in: chapterIds } }, data: { scrapeStatus: 'PENDING', scrapeError: null } })
-    return transaction.scrapeJob.create({ data: {
-      novelId: novel.id, type: 'SCRAPE_CHAPTERS', total: queued.length,
-      payload: JSON.stringify({ chapterIds, translateAfterDownload: options.translateNewChapters === true })
-    } })
-  }) : null
+  rememberNovelDirectory(novel.id, parsed.chapters)
   await writeNovelMetadata(novel, parsed.chapters.length)
   return {
     novelId: novel.id,
     total: parsed.chapters.length,
-    added: addedSourceIds.size,
-    queued: queued.length,
+    added,
+    queued: chapterIds.length,
     job,
     transport,
     syncedAt: new Date()
@@ -158,45 +146,27 @@ function shouldTranslateAfterDownload(payload: string | null) {
 }
 
 export async function queueNovelDownload(source: string, sourceNovelId: string, sourceChapterIds?: string[], libraryId?: string) {
-  const metadata = await fetchSourceMetadata(source, sourceNovelId)
+  const [metadata, { parsed, transport }] = await Promise.all([
+    fetchSourceMetadata(source, sourceNovelId),
+    fetchSourceDirectory(source, sourceNovelId, { recent:true, requiredIds:sourceChapterIds })
+  ])
+  const requested = sourceChapterIds?.length ? new Set(sourceChapterIds) : null
+  const references = parsed.chapters.filter(chapter => !requested || requested.has(chapter.sourceChapterId))
+  if (requested && references.length !== requested.size) throw createError({ statusCode: 404, statusMessage: 'One or more chapters were not found at the source' })
   const novel = await upsertSourceNovel(metadata)
   if (!(await prisma.libraryNovel.findFirst({ where: { novelId: novel.id } }))) {
     await putNovelInSourceLibrary(novel.id, source, libraryId)
     await queueMetadata(novel)
   }
-  const { parsed, transport } = await fetchSourceDirectory(source, sourceNovelId)
   rememberNovelDirectory(novel.id, parsed.chapters)
-  const requested = sourceChapterIds?.length ? new Set(sourceChapterIds) : null
-  const references = parsed.chapters.filter(chapter => !requested || requested.has(chapter.sourceChapterId))
-  if (requested && references.length !== requested.size) throw createError({ statusCode: 404, statusMessage: 'One or more chapters were not found at the source' })
 
-  const chapters = await prisma.$transaction(references.map(chapter => prisma.chapter.upsert({
-    where: { novelId_sourceChapterId: { novelId: novel.id, sourceChapterId: chapter.sourceChapterId } },
-    create: { novelId: novel.id, ...chapter },
-    update: { sourceUrl: chapter.sourceUrl, position: chapter.position, titleOriginal: chapter.titleOriginal, kind: chapter.kind }
-  })))
-  // Skip known unavailable entries in bulk. Selecting an individual chapter
-  // explicitly lets the reader check it again if the publisher restores it.
-  const candidates = chapters.filter(chapter => chapter.scrapeStatus !== 'COMPLETED' &&
-    (chapter.scrapeStatus !== 'UNAVAILABLE' || requested?.size === 1))
-  const activeJobs = await prisma.scrapeJob.findMany({ where: { novelId: novel.id, type: 'SCRAPE_CHAPTERS', status: { in: ['PENDING', 'RUNNING', 'WAITING_FOR_ACCESS'] } }, select: { payload: true } })
-  const legacyBulkActive = activeJobs.some(job => payloadChapterIds(job.payload) === null)
-  const activeIds = new Set(activeJobs.flatMap(job => payloadChapterIds(job.payload) || []))
-  const queued = legacyBulkActive ? [] : candidates.filter(chapter => !activeIds.has(chapter.id))
-  const job = queued.length ? await prisma.$transaction(async transaction => {
-    const chapterIds = queued.map(chapter => chapter.id)
-    await transaction.chapter.updateMany({ where: { id: { in: chapterIds } }, data: { scrapeStatus: 'PENDING', scrapeError: null } })
-    return transaction.scrapeJob.create({ data: {
-      novelId: novel.id,
-      type: 'SCRAPE_CHAPTERS',
-      total: queued.length,
-      payload: JSON.stringify({ chapterIds })
-    } })
-  }) : null
-  const queuedIds = new Set(queued.map(chapter => chapter.id))
+  const { chapters, chapterIds, job } = await indexNovelChapters(novel.id, references, {
+    sync:false, retrySingle:requested?.size === 1
+  })
+  const queuedIds = new Set(chapterIds)
   await writeNovelMetadata(novel, await prisma.chapter.count({ where: { novelId: novel.id } }))
   return {
-    novel, job, queued: queued.length, indexed: chapters.length, directoryCount: parsed.chapters.length, transport,
+    novel, job, queued: chapterIds.length, indexed: chapters.length, directoryCount: parsed.chapters.length, transport,
     chapters: chapters.map(chapter => ({ id: chapter.id, sourceChapterId: chapter.sourceChapterId, scrapeStatus: queuedIds.has(chapter.id) ? 'PENDING' : chapter.scrapeStatus }))
   }
 }
@@ -241,9 +211,12 @@ async function indexMangaPages(novelId: string, references: MangaMetadata['pages
     })
     return transaction.mangaPage.findMany({
       where: { novelId, sourcePageId: { in: references.map(page => page.sourcePageId) } },
+      // Prisma merges large SQLite IN queries in memory. It needs the sort
+      // field in every projected row, even when the caller only needs IDs.
+      select: { id: true, downloadStatus: true, position: true },
       orderBy: { position: 'asc' }
     })
-  })
+  }, { timeout: 30_000 })
   return { pages, repairedIds }
 }
 
@@ -264,6 +237,9 @@ async function prepareGalleryImages(jobId: string, novel: Awaited<ReturnType<typ
 }
 
 async function queueAdultMangaDownload(metadata: MangaMetadata, sourcePageIds?: string[], libraryId?: string, saveDirectory = true) {
+  if (metadata.mangaAvailability) {
+    throw createError({ statusCode: 409, statusMessage: 'No downloadable chapters in this language. Open the title to see available editions.' })
+  }
   const novel = await upsertAdultManga(metadata, saveDirectory)
   const existingEntry = await prisma.libraryNovel.findFirst({ where: { novelId: novel.id } })
   const library = libraryId
@@ -282,7 +258,7 @@ async function queueAdultMangaDownload(metadata: MangaMetadata, sourcePageIds?: 
   const candidates = pages.filter(page => page.downloadStatus !== 'COMPLETED')
   const job = candidates.length ? await prisma.$transaction(async transaction => {
     // A daily check and a manual sync may reach this point at the same time.
-    const activeJobs = await transaction.scrapeJob.findMany({ where: { novelId: novel.id, type: 'DOWNLOAD_MANGA', status: { in: ['PENDING', 'RUNNING', 'PAUSED'] } }, select: { payload: true } })
+    const activeJobs = await transaction.scrapeJob.findMany({ where: { novelId: novel.id, type: 'DOWNLOAD_MANGA', status: { in: reservedDownloadStates } }, select: { payload: true } })
     const activeIds = new Set(activeJobs.flatMap(job => payloadChapterIds(job.payload) || []))
     const pageIds = candidates.filter(page => !activeIds.has(page.id)).map(page => page.id)
     if (!pageIds.length) return null
@@ -327,10 +303,11 @@ async function queueTorrentMangaDownload(metadata: MangaMetadata, sourcePageIds?
 }
 
 export async function processMangaDownloadJob(jobId: string) {
-  const job = await prisma.scrapeJob.update({ where: { id: jobId }, data: { status: 'RUNNING', startedAt: new Date(), attempts: { increment: 1 }, error: null } })
+  const job = await beginJob(jobId)
+  if (!job) return
   if (!job.novelId) throw new Error('Manga download job has no gallery')
-  let novel = await prisma.novel.findUniqueOrThrow({ where: { id: job.novelId } })
-  const chapter = isBridgeSource(novel.sourceSite) && deferredJobChapter(job.payload)
+  const novel = await prisma.novel.findUniqueOrThrow({ where: { id: job.novelId } })
+  const chapter = deferredJobChapter(job.payload)
   const fallback = torrentFallbackReason(job.payload)
   const selectedIds = chapter
     ? await prepareExtensionDownload(job.id, novel, chapter)
@@ -344,62 +321,77 @@ export async function processMangaDownloadJob(jobId: string) {
   if (progress !== job.progress || selectedPages.length !== job.total) {
     await prisma.scrapeJob.update({ where: { id:job.id }, data: { progress, total:selectedPages.length } })
   }
+  const held = new Map<unknown, string>()
   let failed = 0
   try {
-    let lastHitomiRefresh = 0
-    if (pages.length && novel.sourceSite === 'hitomi') {
-      await refreshSourceDownloadPages(novel.sourceSite, novel.sourceNovelId, pages)
-      lastHitomiRefresh = Date.now()
+    let lastRefresh = 0
+    let refreshing: Promise<void> | undefined
+    const outstanding = new Set(pages)
+    function refresh() {
+      return refreshing ??= refreshSourceDownloadPages(novel.sourceSite, novel.sourceNovelId, [...outstanding])
+        .then(() => { lastRefresh = Date.now() })
+        .finally(() => { refreshing = undefined })
     }
-    for (const page of pages) {
+    if (pages.length && novel.sourceSite === 'hitomi') {
+      await checkCancellation(job.id)
+      await refresh()
+    }
+    await downloadBatch(novel.sourceSite, pages, 4, async (page, index) => {
+      await checkCancellation(job.id)
       try {
-        // Long-running jobs may outlive Hitomi's current image routing generation.
-        if (novel.sourceSite === 'hitomi' && Date.now() - lastHitomiRefresh > 5 * 60_000) {
-          await refreshSourceDownloadPages(novel.sourceSite, novel.sourceNovelId, pages.slice(pages.indexOf(page)))
-          lastHitomiRefresh = Date.now()
-        }
+        if (novel.sourceSite === 'hitomi' && Date.now() - lastRefresh > 5 * 60_000) await refresh()
+        const generation = lastRefresh
         await prisma.mangaPage.update({ where: { id: page.id }, data: { downloadStatus: 'DOWNLOADING', error: null } })
         const headers = { referer: novel.sourceUrl, accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }
         let binary: Buffer
         try { binary = await sourceAsset(novel.sourceSite, page.sourceUrl, headers.referer, 'download') }
         catch (error) {
-          if (!/HTTP 404/.test(error instanceof Error ? error.message : '') || Date.now() - lastHitomiRefresh < 60_000) throw error
-          await refreshSourceDownloadPages(novel.sourceSite, novel.sourceNovelId, pages.slice(pages.indexOf(page)))
-          lastHitomiRefresh = Date.now()
+          if (!/HTTP 404/.test(error instanceof Error ? error.message : '')) throw error
+          if (generation === lastRefresh) {
+            if (Date.now() - lastRefresh < 60_000) throw error
+            await refresh()
+          }
           binary = await sourceAsset(novel.sourceSite, page.sourceUrl, headers.referer, 'download')
         }
-        const imagePath = mangaPagePath(novel, page, fallback ? binary : undefined)
+        // A native page locator identifies a page, not its eventual image format.
+        const locator = !isBridgeSource(novel.sourceSite) && page.sourceUrl.includes('#inkrail-page=')
+        const imagePath = mangaPagePath(novel, page, fallback || locator ? binary : undefined)
         await writeAtomic(imagePath, binary)
-        if (!novel.coverPath) novel = await prisma.novel.update({ where: { id: novel.id }, data: { coverPath: imagePath } })
-        await prisma.mangaPage.update({ where: { id: page.id }, data: { imagePath, downloadStatus: 'COMPLETED', downloadedAt: new Date(), error: null } })
-        progress += 1
+        if (!novel.coverPath) {
+          await prisma.novel.updateMany({where:{id:novel.id,coverPath:null},data:{coverPath:imagePath}})
+          novel.coverPath = imagePath
+        }
+        await prisma.$transaction([
+          prisma.mangaPage.update({ where: { id: page.id }, data: { imagePath, downloadStatus: 'COMPLETED', downloadedAt: new Date(), error: null } }),
+          prisma.scrapeJob.update({ where:{id:job.id}, data:{progress:{increment:1}} })
+        ])
+        progress++
       } catch (error) {
-        const failure = jobFailure(error)
-        if (failure.status !== 'FAILED') {
-          await prisma.$transaction([
-            prisma.mangaPage.updateMany({ where: { id: page.id, downloadStatus: 'DOWNLOADING' }, data: { downloadStatus: 'PENDING' } }),
-            prisma.scrapeJob.update({ where: { id: job.id }, data: { ...failure, progress } })
-          ])
-          return
+        if (transferFailure(novel.sourceSite, error).status !== 'FAILED') {
+          held.set(error, 'Page ' + page.position)
+          await prisma.mangaPage.updateMany({ where: { id: page.id, downloadStatus: 'DOWNLOADING' }, data: { downloadStatus: 'PENDING' } })
+          throw error
         }
         failed++
         await prisma.mangaPage.update({ where: { id: page.id }, data: { downloadStatus: 'FAILED', error: error instanceof Error ? error.message : String(error) } })
-      }
-      await prisma.scrapeJob.update({ where: { id: job.id }, data: { progress } })
-      await paceDownload(novel.sourceSite, 350)
-    }
+      } finally { outstanding.delete(page) }
+      if (index + 1 < pages.length || isBridgeSource(novel.sourceSite)) await paceDownload(novel.sourceSite, 350)
+    })
     await prisma.$transaction([
-      prisma.scrapeJob.update({ where: { id: job.id }, data: { status: failed ? 'PARTIAL' : 'COMPLETED', completedAt: new Date(), error: failed ? `${failed} pages failed` : null } }),
+      prisma.scrapeJob.update({ where: { id: job.id, status:'RUNNING' }, data: { status: failed ? 'PARTIAL' : 'COMPLETED', completedAt: new Date(), error: failed ? `${failed} pages failed` : null } }),
       prisma.novel.update({ where: { id: novel.id }, data: { lastScrapedAt: new Date() } })
     ])
   } catch (error) {
-    await prisma.scrapeJob.update({ where: { id: job.id }, data: jobFailure(error) })
-    throw error
+    if (await finishCancellation(job.id)) return
+    const failure = transferFailure(novel.sourceSite, error, held.get(error))
+    await prisma.scrapeJob.updateMany({ where:{id:job.id,status:'RUNNING'}, data:{...failure, progress} })
+    if (failure.status === 'FAILED') throw error
   }
 }
 
 export async function processScrapeJob(jobId: string) {
-  const job = await prisma.scrapeJob.update({ where: { id: jobId }, data: { status: 'RUNNING', startedAt: new Date(), attempts: { increment: 1 }, error: null } })
+  const job = await beginJob(jobId)
+  if (!job) return
   if (!job.novelId) throw new Error('Scrape job has no novel')
   const novel = await prisma.novel.findUniqueOrThrow({ where: { id: job.novelId } })
   const selectedIds = payloadChapterIds(job.payload)
@@ -411,12 +403,19 @@ export async function processScrapeJob(jobId: string) {
   ])
   let progress = completed
   let unavailable = skipped
+  const translate = shouldTranslateAfterDownload(job.payload)
+  // The selected IDs include chapters saved before an interrupted handoff.
+  // Remove successful handoffs so the final pass cannot requeue a canceled job.
+  const outstanding = new Set(translate ? selectedIds || [] : [])
+  let deferQueue = false
+  const held = new Map<unknown, string>()
   const total = completed + chapters.length + skipped
   if (progress !== job.progress || total !== job.total) {
     await prisma.scrapeJob.update({ where: { id:job.id }, data: { progress, total } })
   }
   try {
-    for (const chapter of chapters) {
+    await downloadBatch(novel.sourceSite, chapters, 3, async chapter => {
+      await checkCancellation(job.id)
       let downloaded = false
       try {
         await prisma.chapter.update({ where: { id: chapter.id }, data: { scrapeStatus: 'DOWNLOADING', scrapeError: null } })
@@ -435,18 +434,16 @@ export async function processScrapeJob(jobId: string) {
               : currentTranslation?.status || 'NOT_STARTED'
         await prisma.$transaction([
           prisma.chapter.update({ where: { id: chapter.id }, data: { titleOriginal: parsed.titleOriginal, sourcePath, sourceHash, sourcePublishedAt: parsed.publishedAt, scrapeStatus: 'COMPLETED', scrapeError: null, scrapedAt: new Date() } }),
-          prisma.translation.upsert({ where: { chapterId_targetLanguage: { chapterId: chapter.id, targetLanguage: novel.targetLanguage } }, create: { chapterId: chapter.id, targetLanguage: novel.targetLanguage, status: translationStatus }, update: { status: translationStatus } })
+          prisma.translation.upsert({ where: { chapterId_targetLanguage: { chapterId: chapter.id, targetLanguage: novel.targetLanguage } }, create: { chapterId: chapter.id, targetLanguage: novel.targetLanguage, status: translationStatus }, update: { status: translationStatus } }),
+          prisma.scrapeJob.update({ where:{id:job.id}, data:{progress:{increment:1}} })
         ])
         downloaded = true
         progress += 1
       } catch (error) {
-        const failure = jobFailure(error)
-        if (failure.status !== 'FAILED') {
-          await prisma.$transaction([
-            prisma.chapter.updateMany({ where: { id: chapter.id, scrapeStatus: 'DOWNLOADING' }, data: { scrapeStatus: 'PENDING' } }),
-            prisma.scrapeJob.update({ where: { id: job.id }, data: { ...failure, progress } })
-          ])
-          return
+        if (transferFailure(novel.sourceSite, error).status !== 'FAILED') {
+          held.set(error, 'Chapter ' + chapter.position)
+          await prisma.chapter.updateMany({ where: { id: chapter.id, scrapeStatus: 'DOWNLOADING' }, data: { scrapeStatus: 'PENDING' } })
+          throw error
         }
         const restricted = unavailableChapter(error)
         if (restricted) unavailable++
@@ -454,26 +451,39 @@ export async function processScrapeJob(jobId: string) {
           ? { scrapeStatus: 'UNAVAILABLE', scrapeError: 'The source does not offer this chapter for web reading.' }
           : { scrapeStatus: 'FAILED', scrapeError: error instanceof Error ? error.message : String(error) } })
       }
-      if (downloaded && shouldTranslateAfterDownload(job.payload) && chapter.kind !== 'ANNOUNCEMENT') {
-        await queueNovelTranslations(novel.id, [chapter.id])
+      if (downloaded && translate && !deferQueue && chapter.kind !== 'ANNOUNCEMENT') {
+        await checkCancellation(job.id)
+        try {
+          await queueNovelTranslations(novel.id, [chapter.id])
+          outstanding.delete(chapter.id)
+        } catch (error) {
+          if (!selectedIds?.length) throw error
+          // Finish downloading the selected sources before retrying the queue.
+          deferQueue = true
+        }
       }
-      await prisma.scrapeJob.update({ where: { id: job.id }, data: { progress } })
-    }
+    })
     const failed = await prisma.chapter.count({ where: { ...scope, scrapeStatus:'FAILED' } })
-    const status = failed ? 'PARTIAL' : unavailable ? (progress ? 'COMPLETED_WITH_SKIPS' : 'UNAVAILABLE') : 'COMPLETED'
+    let queueFailed = false
+    if (outstanding.size) {
+      await checkCancellation(job.id)
+      try { await queueNovelTranslations(novel.id, [...outstanding]) }
+      catch { queueFailed = true }
+    }
+    const status = failed || queueFailed ? 'PARTIAL' : unavailable ? (progress ? 'COMPLETED_WITH_SKIPS' : 'UNAVAILABLE') : 'COMPLETED'
     const note = [
+      queueFailed && 'Could not queue translations. Resume to retry. Saved chapters will be kept.',
       failed && `${failed} chapters failed`,
       unavailable && `${unavailable} ${unavailable === 1 ? 'chapter' : 'chapters'} unavailable at the source`
     ].filter(Boolean).join(' · ')
-    await prisma.scrapeJob.update({ where: { id: job.id }, data: { status, completedAt: new Date(), error: note || null } })
-    if (shouldTranslateAfterDownload(job.payload) && selectedIds?.length) {
-      await queueNovelTranslations(novel.id, selectedIds)
-    }
+    await prisma.scrapeJob.update({ where: { id: job.id, status:'RUNNING' }, data: { status, completedAt: new Date(), error: note || null } })
     const updatedNovel = await prisma.novel.update({ where: { id: novel.id }, data: { lastScrapedAt: new Date() } })
     await writeNovelMetadata(updatedNovel, await prisma.chapter.count({ where: { novelId: novel.id } }))
   } catch (error) {
-    await prisma.scrapeJob.update({ where: { id: job.id }, data: jobFailure(error) })
-    throw error
+    if (await finishCancellation(job.id)) return
+    const failure = transferFailure(novel.sourceSite, error, held.get(error))
+    await prisma.scrapeJob.updateMany({ where:{id:job.id,status:'RUNNING'}, data:{...failure, progress} })
+    if (failure.status === 'FAILED') throw error
   }
 }
 

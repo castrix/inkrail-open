@@ -6,7 +6,7 @@ describe('loopback-only actions', () => {
     expect(isLoopbackHost(host)).toBe(true)
   })
 
-  it.each([undefined, '', 'inkrail.tailnet.ts.net', '100.64.0.2:3000', 'localhost.example.com'])('rejects %s', host => {
+  it.each([undefined, '', 'reader.internal.example', '100.64.0.2:3000', 'localhost.example.com'])('rejects %s', host => {
     expect(isLoopbackHost(host)).toBe(false)
   })
 })

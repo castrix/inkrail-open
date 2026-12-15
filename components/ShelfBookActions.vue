@@ -13,12 +13,12 @@ const title = computed(() => props.book.titleTranslated || props.book.titleOrigi
 const manga = computed(() => props.book.mediaType === 'MANGA')
 const archive = computed(() => props.book.sourceSite === 'archive')
 const torrent = computed(() => props.book.sourceSite === 'ehentai')
-const extension = computed(() => isBridgeSource(props.book.sourceSite || ''))
+const byChapter = computed(() => props.book.deferredChapters || isBridgeSource(props.book.sourceSite || ''))
 const count = computed(() => (manga.value ? props.book.downloadedPageCount : props.book.scrapedCount) || 0)
 const unit = computed(() => manga.value ? 'pages' : 'chapters')
 const index = computed(() => (manga.value ? '/manga/' : '/novels/') + encodeURIComponent(props.book.slug))
-const canDownload = computed(() => !archive.value && (!count.value || count.value < props.book.chapterCount || extension.value || !manga.value))
-const action = computed(() => torrent.value ? 'Download gallery' : count.value ? 'Download missing' : extension.value ? 'Download all' : 'Download')
+const canDownload = computed(() => !archive.value && (!count.value || count.value < props.book.chapterCount || byChapter.value || !manga.value))
+const action = computed(() => torrent.value ? 'Download gallery' : count.value ? 'Download missing' : byChapter.value ? 'Download all' : 'Download')
 
 async function queue(event: MouseEvent) {
   const launch = prepareFlight('workspace', event)
@@ -27,7 +27,7 @@ async function queue(event: MouseEvent) {
   issue.value = ''
   try {
     const result: any = await $fetch('/api/downloads/' + encodeURIComponent(props.book.sourceSite), {
-      method: 'POST', body: { sourceNovelId: props.book.sourceNovelId, ...(extension.value ? { allChapters: true } : {}) }
+      method: 'POST', body: { sourceNovelId: props.book.sourceNovelId, ...(byChapter.value ? { allChapters: true } : {}) }
     })
     cache.value = {}
     if (result.queued > 0) launch()
@@ -43,7 +43,7 @@ async function queue(event: MouseEvent) {
     :scope="{ label: 'all ' + count + ' downloaded ' + unit }" @close="emit('close')" @removed="emit('updated', $event, true)" />
   <AppDialog v-else-if="view === 'download'" :title="action + '?'" @close="!busy && emit('close')">
     <p class="mb-2 text-sm font-medium break-words">{{ title }}</p>
-    <p class="mb-4 text-sm text-muted">{{ torrent ? 'Inkrail will try the best-seeded torrent, then download high-quality images if needed.' : 'Queue all missing ' + (extension ? 'chapters' : unit) + ' on this computer? Your existing downloads will stay.' }}</p>
+    <p class="mb-4 text-sm text-muted">{{ torrent ? 'Inkrail will try the best-seeded torrent, then download high-quality images if needed.' : 'Queue all missing ' + (byChapter ? 'chapters' : unit) + ' on this computer? Your existing downloads will stay.' }}</p>
     <p v-if="issue" class="mb-3 text-sm text-red-300" role="alert">{{ issue }}</p>
     <div class="flex flex-wrap justify-end gap-2">
       <button class="btn btn-quiet" :disabled="busy" @click="emit('close')">Cancel</button>

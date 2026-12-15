@@ -30,7 +30,7 @@ test('a source can provide direct pages when its torrent cannot run', async t =>
   const source = 'gallery-test'
   const manifest = {id:source, mediaType:'MANGA', capabilities:['asset','torrent','torrentFallback']}
   const calls = [], qbt = []
-  let down = true, failSecond = false, pool, db, added = false
+  let down = true, failSecond = false, pool, db, added = false, transferring = false
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     const json = (value, code = 200) => res.writeHead(code, {'content-type':'application/json'}).end(JSON.stringify(value))
@@ -44,7 +44,7 @@ test('a source can provide direct pages when its torrent cannot run', async t =>
         return res.end('Ok.')
       }
       if (url.pathname.endsWith('/torrents/info')) return json(added ? [{
-        hash:url.searchParams.get('hashes'), progress:1, amount_left:0, state:'uploading', save_path:client
+        hash:url.searchParams.get('hashes'), progress:transferring ? .25 : 1, amount_left:transferring ? 75 : 0, state:transferring ? 'downloading' : 'uploading', save_path:client
       }] : [])
       if (url.pathname.endsWith('/torrents/files')) return json([{name:'001.webp', progress:1, size:image.length}])
     }
@@ -182,5 +182,23 @@ test('a source can provide direct pages when its torrent cannot run', async t =>
     const first = await db.mangaPage.findFirstOrThrow({ where:{novelId:'seeded'} })
     assert.equal(new URL(first.sourceUrl).hostname,'example.org')
     assert.deepEqual(await readFile(first.imagePath),image)
+  })
+
+  await t.test('canceling a monitored transfer leaves external client files alone and skips fallback',async () => {
+    const {cancelKey,cancelJobs} = await import('../server/services/job-cancellation.ts')
+    transferring = true
+    calls.length = qbt.length = 0
+    const {id} = await queue('cancel-active')
+    await until(async () => (await job(id)).progress === 250, 'active torrent transfer')
+    const {cancellationRequested} = await cancelJobs(['DOWNLOAD_TORRENT'],{id,key:cancelKey(await job(id))})
+    assert.equal(cancellationRequested,1)
+    const stopped = await waitFor(id,'CANCELED')
+    assert.equal(stopped.type,'DOWNLOAD_TORRENT')
+    assert.equal(stopped.progress,250)
+    assert.equal(fallback(),undefined)
+    assert.equal(assets().length,0)
+    assert.equal(await db.mangaPage.count({where:{novelId:'cancel-active'}}),0)
+    assert.equal(qbt.some(path=>/delete|remove|stop|pause/.test(path)),false)
+    assert.deepEqual(await readFile(join(client,'001.webp')),image)
   })
 })

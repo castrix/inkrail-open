@@ -4,18 +4,38 @@ import type { Novel } from '@prisma/client'
 import { inside, unsafe, removeManagedDownloads } from './download-files'
 import { storedMediaReference } from './archive-files'
 import { dataRoot, novelDirectory } from './storage'
-import { deferredJobChapter } from './tachiyomi/chapters'
+import { deferredJobChapter, deferredPageParts, mangaJobScope, reservedDownloadStates } from './manga-job-scope'
 
 export const downloadJobs = {
-  where: { type: { in: ['DOWNLOAD_MANGA', 'DOWNLOAD_TORRENT'] }, status: { in: ['PENDING', 'RUNNING', 'WAITING_FOR_ACCESS', 'PAUSED', 'CANCEL_REQUESTED'] } },
-  select: { status: true, payload: true }
+  where: { type: { in: ['DOWNLOAD_MANGA', 'DOWNLOAD_TORRENT'] }, status: { in: reservedDownloadStates } },
+  select: { type: true, status: true, payload: true }
 }
-export function mangaActivity(jobs: Array<{ status: string, payload: string | null }>) {
-  const active = jobs.filter(j => !['PAUSED','WAITING_FOR_ACCESS'].includes(j.status))
-  return {
-    busy: active.length > 0, paused: active.length === 0 && jobs.length > 0,
-    chapters: active.map(j => deferredJobChapter(j.payload)).filter(Boolean)
+type DownloadJob = { type?: string, status: string, payload: string | null }
+
+export function mangaActivity(jobs: DownloadJob[]) {
+  const reserved = jobs.filter(job => reservedDownloadStates.includes(job.status))
+  const active = reserved.filter(job => ['PENDING','RUNNING','CANCEL_REQUESTED'].includes(job.status))
+  const chapterStates: Record<string, string> = {}
+  let unscoped = false
+  for (const job of reserved) {
+    const chapter = job.type !== 'DOWNLOAD_TORRENT' && deferredJobChapter(job.payload)
+    if (!chapter) unscoped = true
+    else chapterStates[chapter] = job.status
   }
+  return {
+    busy: active.length > 0, paused: active.length === 0 && reserved.length > 0,
+    chapters: active.map(j => deferredJobChapter(j.payload)).filter(Boolean),
+    chapterStates, unscoped
+  }
+}
+
+// Old canceled downloads and cloud imports may have unfinished page records
+// without any worker. A page status alone does not reserve a download.
+export function mangaPageStates<T extends { id?: string, sourcePageId: string, downloadStatus: string }>(pages: T[], jobs: DownloadJob[]) {
+  const waiting = (page: T) => page.downloadStatus === 'PENDING' || page.downloadStatus === 'DOWNLOADING'
+  if (!pages.some(waiting)) return pages
+  const scope = mangaJobScope(jobs.filter(job => reservedDownloadStates.includes(job.status)))
+  return pages.map(page => waiting(page) && !scope.owns(page) ? { ...page, downloadStatus: 'NOT_DOWNLOADED' } : page)
 }
 
 type SavedTitle = Pick<Novel, 'id' | 'slug' | 'sourceSite' | 'sourceNovelId'>
@@ -48,8 +68,24 @@ export async function deleteMangaDownloads(novelId: string, scope: Scope) {
     if (!novel || novel.mediaType !== 'MANGA') throw createError({ statusCode: 404, statusMessage: 'Manga not found' })
     if (novel.sourceSite === 'archive') throw unsafe()
     if (novel.sourceSite === 'ehentai' && !whole) throw createError({ statusCode: 409, statusMessage: 'Delete the complete torrent download together.' })
-    if (novel.scrapeJobs.length) throw busy()
-    const where = { novelId, downloadStatus: 'COMPLETED', ...(!whole ? { sourcePageId: { in: scope.sourcePageIds } } : {}) }
+    if (novel.scrapeJobs.length) {
+      // Only chapter jobs have independently addressable scopes.
+      // A whole-title or ambiguous selection must retain the original lock.
+      if (whole) throw busy()
+      const activity = mangaActivity(novel.scrapeJobs)
+      if (activity.unscoped || scope.sourcePageIds.some(id => {
+        const chapter = deferredPageParts(id)?.[1]
+        return !chapter || activity.chapterStates[chapter]
+      })) throw busy()
+    }
+    const selection = { novelId, ...(!whole ? { sourcePageId: { in: scope.sourcePageIds } } : {}) }
+    // Also release fileless rows left by an earlier interrupted download.
+    // They don't count as removed files and must not disable a later retry.
+    await tx.mangaPage.updateMany({
+      where: { ...selection, imagePath: null, downloadStatus: { in: ['PENDING', 'DOWNLOADING'] } },
+      data: { downloadStatus: 'NOT_DOWNLOADED', error: null }
+    })
+    const where = { ...selection, downloadStatus: 'COMPLETED' }
     const pages = await tx.mangaPage.findMany({ where, select: { id: true, imagePath: true } })
     if (!pages.length) return 0
     const paths = new Set(pages.flatMap(p => p.imagePath ? [managedDownloadPath(novel, p.imagePath, whole)] : []))

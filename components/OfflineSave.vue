@@ -50,10 +50,21 @@ async function save(event: MouseEvent) {
     epub.value = local.prefersExport()
     try {
       if (epub.value) {
-        local.addExport({ id:props.id, slug:props.slug, title:props.title })
+        const started = local.addExport({ id:props.id, slug:props.slug, title:props.title })
         listed.value = true
         launch()
-        emit('notice', 'Added to EPUB exports. Tap the bookmark to download.')
+        emit('notice', 'Preparing EPUB. Check progress in Offline library.')
+        const run = revision
+        void started.then(state => {
+          if (run !== revision) return
+          if (!state) emit('notice', 'Saved to the list. Reconnect and open Offline library to start the export.')
+          else if (state.phase === 'ready') emit('notice', 'EPUB ready. Download it in Offline library.')
+          else if (state.phase === 'incomplete') emit('notice', state.downloading
+            ? 'EPUB will build after the chapters download.'
+            : 'Finish downloading the chapters to build this EPUB.')
+          else if (state.phase === 'missing' || state.phase === 'failed')
+            emit('notice', 'Couldn’t prepare this book. Check Offline library.')
+        })
         return
       }
       const book = await local.saveCopy(props.slug)
@@ -74,7 +85,7 @@ async function save(event: MouseEvent) {
     <ActionIcon name="check" /> Saved
   </a>
   <button v-else class="btn btn-quiet" type="button" :disabled="saving" :aria-busy="saving"
-    :title="epub ? 'Add to EPUB exports' : undefined" :aria-label="update ? 'Update offline copy' : 'Save offline'" @click="save">
+    :title="epub ? 'Prepare EPUB in Offline library' : undefined" :aria-label="update ? 'Update offline copy' : 'Save offline'" @click="save">
     <ActionIcon :name="saving ? 'waiting' : update ? 'retry' : 'bookmark'" /> {{ caption }}
   </button>
 </template>

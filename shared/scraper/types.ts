@@ -60,7 +60,13 @@ export interface MangaChapterReference {
   sourcePageIds: string[]
 }
 
+export interface MangaAvailability {
+  editions: { language: string; sourceNovelId: string }[]
+  externalChapters: { titleOriginal: string; url: string }[]
+}
+
 export interface MangaMetadata extends NovelMetadata {
+  mangaAvailability?: MangaAvailability
   mangaChapters?: MangaChapterReference[]
   deferredChapters?: boolean
   sourceSite: string

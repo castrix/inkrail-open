@@ -19,6 +19,6 @@ export type IndonesianMetadata = {
   tags: string[]
 }
 export type MetadataStatus = {
-  status: 'ORIGINAL' | 'PENDING' | 'RUNNING' | 'READY' | 'FAILED' | 'DISABLED'
+  status: 'ORIGINAL' | 'PENDING' | 'RUNNING' | 'READY' | 'STALE' | 'FAILED' | 'DISABLED'
   result?: IndonesianMetadata
 }

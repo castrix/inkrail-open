@@ -1,17 +1,18 @@
 <script setup lang="ts">
-const props = defineProps<{ language: { source: string, indonesian: boolean, pending: boolean, status: string, issue: string } }>()
+const props = defineProps<{ language: { source: string, indonesian: boolean, pending: boolean, hasTranslation: boolean, status: string, issue: string } }>()
 defineEmits<{ select: [value: 'source' | 'id', event: MouseEvent] }>()
 const label = computed(() => {
   if (!props.language.indonesian) return ''
   if (props.language.issue) return props.language.issue
-  return ({ PENDING: 'Queued', RUNNING: 'Translating…', FAILED: 'Failed · Tap ID to retry', DISABLED: 'Translation disabled' } as Record<string, string>)[props.language.status] || ''
+  if (props.language.pending && props.language.hasTranslation) return 'Updating…'
+  return ({ PENDING: 'Queued', RUNNING: 'Translating…', STALE: 'Tap ID to update', FAILED: 'Failed · Tap ID to retry', DISABLED: 'Translation disabled' } as Record<string, string>)[props.language.status] || ''
 })
 </script>
 <template>
   <div class="title-language">
     <div class="locale-options" role="group" aria-label="Title language">
       <button type="button" :aria-pressed="!language.indonesian" aria-label="Show original title and details" @click="$emit('select', 'source', $event)">{{ language.source }}</button>
-      <button type="button" :aria-pressed="language.indonesian" :disabled="language.status === 'DISABLED'"
+      <button type="button" :aria-pressed="language.indonesian" :disabled="language.status === 'DISABLED' && !language.hasTranslation"
         aria-label="Show Indonesian title and details" @click="$emit('select', 'id', $event)">ID</button>
     </div>
     <span role="status" :class="{ pending: language.pending }">{{ label }}</span>

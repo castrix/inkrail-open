@@ -10,6 +10,10 @@ Inkrail Open keeps your manga, novels and reading progress on your own computer.
 
 See [Windows setup](launcher.md) for a source checkout, updates or access from a phone.
 
+## Already have a backup?
+
+Select **Restore from cloud** in the empty library. Connect the same storage account and review the backup. Choose **Read from CDN** to start with metadata, or **Download to this PC** for a local copy. See [Cloud backup and recovery](hosting.md#cloud-backups-and-cdn).
+
 ## Install a source
 
 Inkrail starts with an empty library. Open **Browse → Extensions → +** and select **Inkrail sources**. Check the fingerprint in the [publisher’s guide](https://github.com/castrix/inkrail-sources/blob/main/docs/importing.md) before choosing **Trust and add**.

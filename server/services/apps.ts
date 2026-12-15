@@ -1,112 +1,165 @@
 import { execFile } from 'node:child_process'
 import http from 'node:http'
 import https from 'node:https'
+import { isIP } from 'node:net'
 import { promisify } from 'node:util'
-import { identifyWebApp, parseListeningPorts, type AppListener } from '~/server/utils/app-listeners'
-import { mergeManagedApps } from '~/server/services/managed-apps'
+import { createError } from 'h3'
+import { identifyWebApp, parseListeningPorts, type AppListener } from '../utils/app-listeners'
+import { installedPresets, controlManagedApp } from './managed-apps'
+import { registeredApps, launchRegisteredApp } from './app-registry'
+import { localAddress, portScope, validAppPath, type AppDirectory, type LocalApp, type AppDetails } from '../../shared/utils/local-apps'
 
 const execFileAsync = promisify(execFile)
-const state = globalThis as unknown as { inkrailAppScan?: { expiresAt: number, value: Promise<Awaited<ReturnType<typeof scan>>> } }
+type Probe = { protocol:'http'|'https', status:number, title:string, server:string, path:string }
+type Snapshot = { listeners:AppListener[], checks:Map<number,Probe>, checkedAt:number }
+let cache:Snapshot|undefined
+let scanning:Promise<Snapshot>|undefined
 
-type Probe = { protocol: 'http' | 'https', status: number, title: string, server: string, path: string, elapsedMs: number }
-
-function probeHost(listener: AppListener) {
-  const addresses = listener.addresses
-  if (addresses.some(address => address === '0.0.0.0')) return '127.0.0.1'
-  if (addresses.some(address => address === '::')) return '::1'
-  return addresses.find(address => address === '127.0.0.1' || address === '::1') || addresses[0]
+// Discovery is restricted to listeners reported by this computer. It never
+// accepts a host from a request or follows a redirect to probe another host.
+async function listeningPorts(includeSelf=false) {
+  const { stdout } = await execFileAsync('netstat',['-ano','-p','tcp'],{windowsHide:true,timeout:5000})
+  return parseListeningPorts(stdout,includeSelf ? undefined : process.pid)
+    .filter(row => row.addresses.every(ip=>isIP(ip)))
 }
 
-function scope(listener: AppListener) {
-  if (listener.addresses.some(address => address === '0.0.0.0' || address === '::' || address.startsWith('100.'))) return 'tailnet'
-  if (listener.addresses.every(address => address === '127.0.0.1' || address === '::1')) return 'local'
-  return 'lan'
-}
-
-function probe(listener: AppListener, protocol: 'http' | 'https'): Promise<Probe | null> {
-  const host = probeHost(listener)
-  const transport = protocol === 'https' ? https : http
-  const started = performance.now()
-  return new Promise(resolve => {
-    let settled = false
-    const finish = (value: Probe | null) => { if (!settled) { settled = true; resolve(value) } }
-    const request = transport.request({
-      host,
-      port: listener.port,
-      path: '/',
-      method: 'GET',
-      timeout: 900,
-      rejectUnauthorized: false,
-      headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.5', 'user-agent': 'Inkrail-App-Discovery/1.0' }
-    }, response => {
-      const chunks: Buffer[] = []
-      let length = 0
-      response.on('data', (chunk: Buffer) => {
-        if (length < 64 * 1024) { chunks.push(chunk); length += chunk.length }
-        if (length >= 64 * 1024) {
-          const body = Buffer.concat(chunks).toString('utf8')
-          const title = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, ' ').trim() || ''
-          const location = response.headers.location || '/'
-          finish({ protocol, status: response.statusCode || 0, title, server: String(response.headers.server || ''), path: location.startsWith('/') ? location : '/', elapsedMs: Math.round(performance.now() - started) })
-          response.destroy()
-        }
+function probe(listener:AppListener, protocol:Probe['protocol']):Promise<Probe|null> {
+  const hosts=listener.addresses
+  const host=hosts.includes('0.0.0.0') ? '127.0.0.1' : hosts.includes('::') ? '::1' : hosts.find(localAddress) || hosts[0]
+  const transport=protocol==='https' ? https : http
+  return new Promise(resolve=>{
+    let done=false
+    const finish=(value:Probe|null)=>{
+      if (done) return
+      done=true
+      clearTimeout(deadline)
+      resolve(value)
+      request.destroy()
+    }
+    const request=transport.request({
+      host, port:listener.port, path:'/', method:'GET', agent:false, rejectUnauthorized:false,
+      headers:{ accept:'text/html,application/xhtml+xml,*/*;q=0.5','user-agent':'Inkrail-App-Discovery/1.0' }
+    },response=>{
+      const chunks:Buffer[]=[]
+      let size=0
+      const read=()=>{
+        const body=Buffer.concat(chunks).toString('utf8')
+        const title=body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g,' ').trim().slice(0,100) || ''
+        const redirect=response.headers.location?.split(/[?#]/,1)[0] || '/'
+        finish({protocol,status:response.statusCode || 0,title,server:String(response.headers.server || ''),
+          path:validAppPath(redirect) && redirect.length<=256 ? redirect : '/'})
+      }
+      response.on('data',(chunk:Buffer)=>{
+        chunks.push(chunk.subarray(0,65536-size))
+        size+=chunk.length
+        if (size>=65536) read()
       })
-      response.on('end', () => {
-        const body = Buffer.concat(chunks).toString('utf8')
-        const title = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, ' ').trim() || ''
-        const location = response.headers.location || '/'
-        const path = location.startsWith('/') ? location : '/'
-        finish({ protocol, status: response.statusCode || 0, title, server: String(response.headers.server || ''), path, elapsedMs: Math.round(performance.now() - started) })
-      })
-      response.on('close', () => {
-        if (!settled && response.complete) {
-          const body = Buffer.concat(chunks).toString('utf8')
-          const title = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, ' ').trim() || ''
-          const location = response.headers.location || '/'
-          finish({ protocol, status: response.statusCode || 0, title, server: String(response.headers.server || ''), path: location.startsWith('/') ? location : '/', elapsedMs: Math.round(performance.now() - started) })
-        }
-      })
+      response.once('end',read)
+      response.once('error',()=>finish(null))
+      response.once('aborted',()=>finish(null))
     })
-    request.on('timeout', () => request.destroy())
-    request.on('error', () => finish(null))
+    const deadline=setTimeout(()=>finish(null),700)
+    request.once('error',()=>finish(null))
     request.end()
   })
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, mapper: (item: T) => Promise<R>) {
-  const results = new Array<R>(items.length)
-  let cursor = 0
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) {
-      const index = cursor++
-      results[index] = await mapper(items[index])
+async function scan():Promise<Snapshot> {
+  const listeners=await listeningPorts()
+  const checks=new Map<number,Probe>()
+  let cursor=0
+  await Promise.all(Array.from({length:Math.min(listeners.length,12)},async()=>{
+    while (cursor<listeners.length) {
+      const item=listeners[cursor++]!
+      const plain=await probe(item,'http')
+      const secure=!plain || (plain.status===400 && !plain.title) ? await probe(item,'https') : null
+      const match=secure || plain
+      if (match) checks.set(item.port,match)
     }
   }))
-  return results
+  return cache={listeners,checks,checkedAt:Date.now()}
 }
 
-async function scan() {
-  const started = performance.now()
-  const { stdout } = await execFileAsync('netstat', ['-ano', '-p', 'tcp'], { windowsHide: true, timeout: 5_000 })
-  const listeners = parseListeningPorts(stdout)
-  const apps = (await mapLimit(listeners, 8, async listener => {
-    const plain = await probe(listener, 'http')
-    const secure = !plain || (plain.status === 400 && !plain.title) ? await probe(listener, 'https') : null
-    const result = secure || plain
-    if (!result) return null
-    const identity = identifyWebApp(listener.port, result.title, result.server)
-    return { port: listener.port, addresses: listener.addresses, ...result, ...identity, scope: scope(listener) }
-  })).filter((app): app is NonNullable<typeof app> => Boolean(app))
-  return { scannedAt: new Date().toISOString(), durationMs: Math.round(performance.now() - started), listeners: listeners.length, apps: mergeManagedApps(apps) }
-}
-
-export async function discoverWebApps(force = false) {
-  if (force || !state.inkrailAppScan || state.inkrailAppScan.expiresAt <= Date.now()) {
-    state.inkrailAppScan = { expiresAt: Date.now() + 15_000, value: scan() }
+export function directoryRows(snapshot:Snapshot|null, saved:AppDetails[], owner:boolean, presets=installedPresets()) {
+  const listeners=new Map(snapshot?.listeners.map(item => [item.port,item]))
+  const rows:LocalApp[]=[]
+  const checks=snapshot?.checks
+  const add=(row:Pick<LocalApp,'id'|'kind'|'name'|'port'|'protocol'|'path'|'canStart'|'canRestart'|'icon'>)=>{
+    const listener=listeners.get(row.port)
+    rows.push({...row, running:snapshot ? !!listener : null, status:checks?.get(row.port)?.status || 0,
+      addresses:listener?.addresses || [],scope:listener ? portScope(listener.addresses) : null})
+    listeners.delete(row.port)
   }
-  const current = state.inkrailAppScan
-  try { return await current.value } catch (error) {
-    state.inkrailAppScan = undefined
-    throw error
+  for (const item of saved) {
+    const {id,name,port,path,protocol}=item
+    add({id,name,port,path,protocol,kind:'saved',canStart:owner && !!item.starter,icon:Array.from(name)[0]!.toUpperCase()})
+  }
+  for (const preset of presets) {
+    // Never claim a port using a page title returned by an unrelated app.
+    if (saved.some(app=>app.port===preset.port)) continue
+    const check=checks?.get(preset.port)
+    add({id:preset.id, kind:'preset', name:preset.name, port:preset.port, icon:preset.icon,
+      protocol:check?.protocol || 'http', path:check?.path || '/', canStart:owner, canRestart:owner && preset.canRestart})
+  }
+  for (const {port} of listeners.values()) {
+    const check=checks?.get(port)
+    // An open reading server has always displayed web links. Other local
+    // listeners, host paths and launch actions require the owner's session.
+    if (!check && !owner) continue
+    const identity=check ? identifyWebApp(port,check.title,check.server) : null
+    const name=identity?.name || 'Port '+port
+    const icon=identity?.known ? identity.icon : check?.title ? Array.from(name)[0]!.toUpperCase() : ''
+    const path=name==='Plex' && check?.path==='/' ? '/web/index.html' : check?.path || '/'
+    add({name,icon,kind:'found',id:null,port,path,protocol:check?.protocol || 'tcp',canStart:false})
+  }
+  return rows
+}
+
+export async function discoverWebApps(owner:boolean, quick=false, force=false):Promise<AppDirectory> {
+  const saved=await registeredApps()
+  let snapshot:Snapshot|null=null
+  let scanned=false
+  try {
+    if (!force && cache && Date.now()-cache.checkedAt < 15000) {
+      snapshot=cache
+      scanned=true
+    } else if (quick) {
+      snapshot={listeners:await listeningPorts(),checks:new Map(),checkedAt:Date.now()}
+    } else {
+      // Share in-flight probes across tabs, including rapid manual refreshes.
+      scanning ||= scan().finally(()=>{scanning=undefined})
+      snapshot=await scanning
+      scanned=true
+    }
+  } catch { /* A failed scan must not turn saved apps into stopped apps. */ }
+  return {owner,checkedAt:snapshot?.checkedAt || 0, scanned, scanError:!snapshot, apps:directoryRows(snapshot,saved,owner)}
+}
+
+const starting=new Set<number>()
+const conflict=(statusMessage:string)=>createError({statusCode:409,statusMessage})
+export async function runApp(id:string, action:'start'|'restart') {
+  const saved=(await registeredApps()).find(item=>item.id===id)
+  const preset=!saved && installedPresets().find(item=>item.id===id)
+  const definition=saved || preset
+  if (!definition) throw createError({statusCode:404,statusMessage:'App not found.'})
+  const {port}=definition
+  if (starting.has(port)) throw conflict('A launch is already in progress on this port.')
+  starting.add(port)
+  let launched=false
+  try {
+    const listener=(await listeningPorts(true)).find(row=>row.port===port)
+    if (listener && action==='start') throw conflict('That port is already in use. Refresh Apps.')
+    if (action==='restart' && (saved || !listener?.pid || listener.pid===process.pid)) throw conflict('This app cannot be restarted from Inkrail.')
+    if (saved) await launchRegisteredApp(saved)
+    else await controlManagedApp(id,action,{running:!!listener,port})
+    launched=true
+    cache=undefined
+    return {ok:true,port}
+  } catch (error:any) {
+    if (error?.statusCode) throw error
+    throw createError({statusCode:502,statusMessage:'Could not start the app on the host PC.'})
+  } finally {
+    if (launched) setTimeout(()=>starting.delete(port),6000).unref()
+    else starting.delete(port)
   }
 }

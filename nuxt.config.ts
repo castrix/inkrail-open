@@ -18,6 +18,8 @@ export default defineNuxtConfig({
   },
   nitro: {
     ...(process.env.INKRAIL_BUILD_OUTPUT ? { output: { dir: process.env.INKRAIL_BUILD_OUTPUT } } : {}),
+    // The HTTP Tailscale endpoint serves the client bundle directly.
+    compressPublicAssets: { gzip: true, brotli: false },
     experimental: { websocket: true }
   },
   vite: {

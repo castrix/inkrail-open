@@ -95,23 +95,49 @@ article p { margin:1em 0 }
   button:active,a:active { transform:scale(.98) }
 }
 #exports-link { margin-left:auto; color:var(--accent); font-size:.85rem; font-weight:600; padding:10px 0 }
-.export-note { color:var(--muted); font-size:.9rem; max-width:34rem; margin-bottom:12px }
-.export-row { display:grid; grid-template-columns:minmax(0,1fr) 94px 44px; gap:4px; align-items:center; border-bottom:1px solid var(--line); padding:14px 0 }
-.export-title { display:grid; gap:4px; padding-right:4px }
+.export-note { color:var(--muted); font-size:.9rem; max-width:34rem; margin-bottom:10px }
+.export-row {
+  display:grid; grid-template-columns:minmax(0,1fr) 106px 44px; gap:4px; align-items:center;
+  position:relative; border-bottom:1px solid var(--line); padding:16px 0;
+}
+.export-title { display:grid; gap:4px; min-width:0; padding-right:4px }
 .export-title strong { font-size:1rem; line-height:1.35; font-weight:600 }
-.export-title small { color:var(--muted); font-size:.8rem }
-.export-action { position:relative; min-height:38px; font-size:.83rem; border-radius:12px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; gap:4px; background:var(--surface); color:#e2ddeb }
+.export-title small { color:var(--muted); font-size:.8rem; line-height:1.5; font-variant-numeric:tabular-nums }
+.export-action {
+  position:relative; min-height:38px; font-size:.83rem; border-radius:12px;
+  font-weight:600; display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  background:var(--surface); color:#e2ddeb; font-variant-numeric:tabular-nums;
+}
 .export-action svg,.export-row button svg { width:17px; height:17px }
 .export-action[href]::after { content:""; position:absolute; inset:-3px 0 }
-.export-action.ready { background:#ffac891c; color:var(--accent) }
+.export-action:not([href]) { cursor:default; background:none; color:var(--accent) }
+.export-row[data-phase=ready] .export-action,.export-row[data-phase=received] .export-action {
+  background:#ffac891c; color:var(--accent)
+}
+.export-row[data-phase=receiving] .export-action,.export-row[data-phase=received] small { color:#8bdfce }
+.export-row[data-phase=failed] small,.export-row[data-phase=failed] .export-action { color:#ffafae }
 .export-row button { background:none; color:#c3bbd1 }
 .export-row .loading { color:transparent; background:#2a2836; border-radius:10px; width:100% }
 .export-title .loading { height:1.2rem; overflow:hidden; max-width:9rem }
+.export-meter {
+  position:absolute; bottom:5px; left:0; right:0; border-radius:4px; overflow:hidden;
+  height:4px; background:#373441; color:var(--accent);
+}
+.export-meter div { height:100%; background:currentColor; border-radius:inherit; transform-origin:left }
+.export-row[data-phase=receiving] .export-meter { color:#8bdfce }
+@media(max-width:385px) {
+  .export-row[data-phase=building] small span { display:none }
+}
 @media(prefers-reduced-motion:no-preference) {
-  .export-row .loading { animation:checking .86s ease-in-out infinite alternate }
+  .export-row .loading,.export-row[data-phase=finishing] .export-meter div { animation:checking .86s ease-in-out infinite alternate }
+  .export-row[data-phase=building] .export-action svg,.export-row[data-phase=receiving] .export-action svg,
+  .export-row[data-phase=finishing] .export-action svg { animation:packing 1.1s linear infinite }
+  .export-meter div { transition:transform .2s linear }
   @keyframes checking { to { opacity:.58 } }
+  @keyframes packing { to { transform:rotate(360deg) } }
 }
 @media(max-width:359px) {
-  .export-row { grid-template-columns:minmax(0,1fr) 81px 40px }
-  .export-action { font-size:.79rem; gap:2px }
+  .export-row { grid-template-columns:minmax(0,1fr) 88px 44px; gap:2px }
+  .export-action { font-size:.75rem; gap:2px }
+  .export-title small { font-size:.74rem }
 }

@@ -10,7 +10,8 @@ import { verificationTarget, waitingBySource } from './source-access'
 
 const permissionFile = () => resolve(dataRoot(), 'settings/browser-sessions.json')
 const pending = new Map<string, Promise<BrowserSession>>()
-const actions = new Map<string, 'open' | 'close' | 'status'>()
+type SessionAction = 'open' | 'close' | 'status'
+const actions = new Map<string, SessionAction>()
 
 // A reverse proxy on the same computer may also use a loopback connection.
 // Both the host and the immediate peer must be local for local controls.
@@ -62,6 +63,15 @@ export async function sessionSettings(event: H3Event): Promise<SessionSettings> 
 // only when the source actually reported READY. Never read profile contents.
 const readyTimes = new Map<string, number | null>()
 const readyWindows = new Set<string>()
+export async function recordForumSession(source: string, connected: boolean) {
+  readyWindows.delete(source)
+  const lastReadyAt = connected ? Date.now() : null
+  readyTimes.set(source, lastReadyAt)
+  const file = resolve(dataRoot(), 'settings', 'browser-ready', source + '.json')
+  await writeAtomic(file, JSON.stringify({ lastReadyAt })).catch(() => {
+    console.warn('[browser] Could not persist the last Ready time')
+  })
+}
 async function state(source: string, status: BrowserSession['status'], canClose = false): Promise<BrowserSession> {
   const checkedAt = Date.now()
   const file = resolve(dataRoot(),'settings','browser-ready',source + '.json')
@@ -85,7 +95,7 @@ async function state(source: string, status: BrowserSession['status'], canClose 
 
 // Only expose a normalized state. Session URLs, cookies, page titles and
 // underlying automation errors may reveal private information about the user.
-async function request(source: string, action: 'status' | 'open' | 'close', baseUrl: string): Promise<BrowserSession> {
+async function request(source: string, action: SessionAction, baseUrl: string): Promise<BrowserSession> {
   if (action === 'close') {
     const current = await request(source,'status',baseUrl)
     if (current.status === 'CLOSED') return current
@@ -101,29 +111,30 @@ async function request(source: string, action: 'status' | 'open' | 'close', base
   }
 }
 
-export async function manageSession(event: H3Event, source: string, action: 'open' | 'status' | 'close'): Promise<BrowserSession> {
+export async function manageSession(event: H3Event, source: string, action:SessionAction): Promise<BrowserSession> {
   requireOwner(event)
   const settings = await browserPermissions(event)
-  if (action !== 'status' && !settings.canControl) {
+  if ((action==='open' || action==='close') && !settings.canControl) {
     throw createError({ statusCode:403, statusMessage:'Remote browser control is off on this PC.' })
   }
   const { installed } = await extensionManager().list()
   const target = installed.find(item => item.manifest.id === source && item.manifest.capabilities.includes('browser'))
   if (!target) throw createError({ statusCode:404, statusMessage:'This source does not manage a browser session.' })
+  const key=source
   if (!target.enabled) throw createError({ statusCode:409, statusMessage:'Enable this source in Browse first.' })
   // Checking an idle source should never start an extension or open a window.
-  if (action !== 'open' && !target.running && !pending.has(source)) return state(source,'CLOSED')
-  const known = pending.get(source)
+  if ((action==='status' || action==='close') && !target.running && !pending.has(key)) return state(key,'CLOSED')
+  const known = pending.get(key)
   if (known) {
-    if (actions.get(source) === action || action === 'status') return known
-    if (actions.get(source) === 'status') {
+    if (actions.get(key)===action || action==='status') return known
+    if (actions.get(key)==='status') {
       await known.catch(() => {})
       return manageSession(event,source,action)
     }
     throw createError({ statusCode:409, statusMessage:'A browser action is already in progress.' })
   }
-  const running = request(source,action,target.manifest.baseUrl).finally(() => { pending.delete(source); actions.delete(source) })
-  actions.set(source,action)
-  pending.set(source,running)
+  const running = request(source,action,target.manifest.baseUrl).finally(() => { pending.delete(key); actions.delete(key) })
+  actions.set(key,action)
+  pending.set(key,running)
   return running
 }

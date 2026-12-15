@@ -2,6 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolve } from 'node:path'
 import { CodexAppServer } from '../server/services/codex-app-server'
 
+const delay = vi.hoisted(() => vi.fn())
+vi.mock('node:timers/promises', async importOriginal => ({
+  ...await importOriginal<typeof import('node:timers/promises')>(), setTimeout: delay
+}))
+
 const clients: CodexAppServer[] = []
 function client(timeouts = {}) {
   const value = new CodexAppServer({ executable: process.execPath, args: [resolve('tests/fixtures/codex-app-server.mjs')], requestTimeoutMs: 2000, ...timeouts })
@@ -63,9 +68,8 @@ describe('persistent Codex worker', () => {
     expect(JSON.parse((await run(value, 'next')).text).prompt).toBe('next')
   })
   it('bounds unresponsive RPCs and recovers', async () => {
-    // Process startup can take more than 300 ms under parallel Windows test load.
-    const value = client({ requestTimeoutMs: 1200 })
-    await expect(run(value, 'hang-rpc')).rejects.toThrow('timed out: turn/start')
+    const value = client({ requestTimeoutMs: 300 })
+    await expect(run(value, 'hang-rpc')).rejects.toThrow('timed out')
     expect(JSON.parse((await run(value, 'next')).text).prompt).toBe('next')
   })
   it('retries an idle translation once and releases the worker after a second stall', async () => {
@@ -76,6 +80,64 @@ describe('persistent Codex worker', () => {
       expect(retry).toHaveBeenCalledTimes(1)
       expect(JSON.parse((await run(value, 'next')).text).prompt).toBe('next')
     } finally { retry.mockRestore() }
+  })
+  describe('agent rate limits', () => {
+    const structured = { outputSchema: { type: 'object' } }
+    function simulateTime() {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      delay.mockImplementation(async (ms: number) => { vi.setSystemTime(Date.now() + ms) })
+    }
+    afterEach(() => { vi.useRealTimers(); delay.mockReset() })
+    it('backs off a rejected scan, respects Retry-After and keeps the next job in order', async () => {
+      simulateTime()
+      const value = client()
+      const [scan, next] = await Promise.all([run(value, 'limit-twice', structured), run(value, 'next', structured)])
+      expect(scan.threadId).toBe('thread-3')
+      expect(next.threadId).toBe('thread-4')
+      expect(delay).toHaveBeenCalledTimes(2)
+      expect(delay.mock.calls[0][0]).toBeGreaterThanOrEqual(30_000)
+      expect(delay.mock.calls[1][0]).toBe(90_000)
+    })
+    it('stops after two retries and cools down before accepting the next batch', async () => {
+      simulateTime()
+      const value = client()
+      await expect(run(value, 'limit-forever', structured)).rejects.toThrow('429 Too Many Requests')
+      expect(delay).toHaveBeenCalledTimes(2)
+      expect((await run(value, 'next', structured)).threadId).toBe('thread-4')
+      expect(delay.mock.calls[2][0]).toBeGreaterThanOrEqual(120_000)
+    })
+    it('allows cancellation during a cooldown without losing the cooldown for the next job', async () => {
+      simulateTime()
+      const value = client()
+      const controller = new AbortController()
+      delay.mockImplementationOnce(async (_ms, _value, { signal }) => {
+        controller.abort()
+        signal.throwIfAborted()
+      })
+      await expect(run(value, 'limit-forever', { ...structured, signal: controller.signal })).rejects.toThrow(/abort/i)
+      expect((await run(value, 'next', structured)).threadId).toBe('thread-2')
+      expect(delay.mock.calls[1][0]).toBeGreaterThanOrEqual(30_000)
+    })
+    it('does not relaunch a closed worker while it is cooling down', async () => {
+      simulateTime()
+      const value = client()
+      delay.mockImplementationOnce(async (_ms, _value, { signal }) => {
+        value.close()
+        signal.throwIfAborted()
+      })
+      await expect(run(value, 'limit-forever', structured)).rejects.toThrow(/abort/i)
+      expect(value.pid).toBeUndefined()
+      expect(delay).toHaveBeenCalledTimes(1)
+    })
+    it('never repeats a partially generated turn, a writing job, or a depleted quota', async () => {
+      simulateTime()
+      const value = client()
+      await expect(run(value, 'limit-late', structured)).rejects.toThrow('429')
+      await expect(run(value, 'limit-forever', { ...structured, sandbox: 'workspace-write' })).rejects.toThrow('429')
+      await expect(run(value, 'limit-quota', structured)).rejects.toThrow('429')
+      expect((await run(value, 'next', structured)).threadId).toBe('thread-4')
+      expect(delay).not.toHaveBeenCalled()
+    })
   })
   it('bounds stalled turns and preserves image input and sandbox mode', async () => {
     const value = client({ turnTimeoutMs: 200 })

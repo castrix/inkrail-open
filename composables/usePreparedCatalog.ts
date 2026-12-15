@@ -33,7 +33,7 @@ export function catalogFilters(fields: CatalogField[], values: Record<string, un
 }
 
 export function prepareCatalog(source: any) {
-  if (source.builtIn || (navigator as Navigator & { connection?: { saveData: boolean } }).connection?.saveData) return
+  if (source.builtIn || source.mediaType === 'FORUM' || (navigator as Navigator & { connection?: { saveData: boolean } }).connection?.saveData) return
   let saved
   try { saved = JSON.parse(localStorage.getItem('inkrail:search:source:' + source.id) || 'null') } catch { /* Storage is optional. */ }
   const term = typeof saved?.query === 'string' ? saved.query.trim() : ''
@@ -45,7 +45,7 @@ export function prepareCatalog(source: any) {
   const prior = prepared.get(key)
   if (prior && prior.expires > Date.now()) return prior.response
   for (const [id, item] of prepared) if (item.expires <= Date.now()) prepared.delete(id)
-  const response = $fetch<CatalogPage>(`/api/sources/${source.id}/browse`, { query, retry: 0 })
+  const response: Promise<CatalogPage> = $fetch(`/api/sources/${source.id}/browse`, { query, retry: 0 })
   prepared.set(key, { response, expires: Date.now() + 30_000 })
   response.catch(() => { if (prepared.get(key)?.response === response) prepared.delete(key) })
   return response
@@ -56,5 +56,5 @@ export function loadCatalog(source: string, version: string, query: BrowseQuery,
   const ready = prepared.get(key)
   prepared.delete(key)
   if (ready && ready.expires > Date.now()) return ready.response
-  return $fetch<CatalogPage>(`/api/sources/${source}/browse`, { query, signal })
+  return $fetch(`/api/sources/${source}/browse`, { query, signal })
 }

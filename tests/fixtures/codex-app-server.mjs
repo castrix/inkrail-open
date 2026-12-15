@@ -23,6 +23,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       await new Promise(resolve => setTimeout(resolve, 40))
     }
     if (params.input[0].text === 'wait') continue
+    const prompt = params.input[0].text
+    if (prompt === 'limit-forever' || (prompt === 'limit-twice' && threads < 3) || prompt === 'limit-late' || prompt === 'limit-quota') {
+      if (prompt === 'limit-late') send({ method: 'item/reasoning/textDelta', params: { threadId: active.threadId, delta: 'started' } })
+      let message = 'exceeded retry limit, last status: 429 Too Many Requests'
+      if (prompt === 'limit-twice' && threads === 2) message += '\nRetry-After: 90'
+      if (prompt === 'limit-quota') message += ' (insufficient_quota)'
+      send({ method: 'turn/completed', params: { threadId: active.threadId, turn: { id: active.turnId, status: 'failed', error: { message } } } })
+      continue
+    }
     send({ method: 'item/completed', params: { threadId: 'unrelated', item: { type: 'agentMessage', text: 'wrong thread' } } })
     send({ method: 'item/completed', params: { threadId: active.threadId, item: { type: 'agentMessage', phase: 'final_answer', text: JSON.stringify({ prompt: params.input[0].text, settings: active.settings, turn: params }) } } })
     send({ method: 'item/completed', params: { threadId: active.threadId, item: { type: 'agentMessage', phase: 'commentary', text: 'wrong phase' } } })

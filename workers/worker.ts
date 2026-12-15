@@ -1,3 +1,4 @@
+import { finishCancellation, recoverCancellations } from '../server/services/job-cancellation'
 import { jobFailure } from '../server/services/job-error'
 import prisma from '../server/lib/prisma'
 import { downloadWorkerScope, workerJobTypes } from '../shared/utils/download-workers'
@@ -24,21 +25,7 @@ function reportState() {
 
 async function recoverStaleJobs() {
   const staleBefore = new Date(Date.now() - 45_000)
-  // New slots can join while an existing worker is processing cancellation.
-  if (jobTypes?.includes('TRANSLATE_CHAPTER')) {
-    const interrupted = await prisma.scrapeJob.findMany({ where: { type: 'TRANSLATE_CHAPTER', status: 'CANCEL_REQUESTED', updatedAt: { lt: staleBefore } }, select: { id: true, payload: true } })
-    for (const job of interrupted) {
-      await prisma.$transaction(async tx => {
-        const canceled = await tx.scrapeJob.updateMany({
-          where: { id: job.id, status: 'CANCEL_REQUESTED', updatedAt: { lt: staleBefore } },
-          data: { status: 'CANCELED', completedAt: new Date(), error: null }
-        })
-        if (canceled.count && job.payload) {
-          await tx.translation.updateMany({ where: { chapterId: job.payload, status: { in: ['QUEUED', 'TRANSLATING'] } }, data: { status: 'NOT_STARTED', error: null } })
-        }
-      })
-    }
-  }
+  await recoverCancellations({ ...(jobTypes ? { type:{in:jobTypes} } : {}), ...sourceScope }, staleBefore)
   await prisma.scrapeJob.updateMany({ where: { status: 'RUNNING', updatedAt: { lt: staleBefore }, ...(jobTypes ? { type: { in: jobTypes } } : {}), ...sourceScope }, data: { status: 'PENDING', error: 'Recovered after an interrupted worker.' } })
 }
 
@@ -105,6 +92,7 @@ async function main() {
       else if (job.type === 'DETECT_CHARACTER_SKINS') await (await import('../server/services/character-visuals')).processCharacterSkinDetectionJob(job.id)
       else await prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'FAILED', error: `Unknown job type: ${job.type}` } })
     } catch (error) {
+      if (await finishCancellation(job.id)) continue
       await prisma.scrapeJob.updateMany({
         where: { id: job.id, status: 'RUNNING' },
         data: jobFailure(error)
@@ -115,7 +103,9 @@ async function main() {
       busy = false
       reportState()
       const durationMs = Math.round(performance.now() - jobStartedAt)
-      const finalJob = await prisma.scrapeJob.findUnique({ where: { id: job.id }, select: { status: true } }).catch(() => null)
+      let finalJob = await prisma.scrapeJob.findUnique({ where: { id: job.id }, select: { status: true } }).catch(() => null)
+      // Covers a cancel that arrived while importing a handler or handling a failure.
+      if (finalJob?.status === 'CANCEL_REQUESTED' && await finishCancellation(job.id)) finalJob.status = 'CANCELED'
       console.log('[worker timing]', JSON.stringify({ timestamp: new Date().toISOString(), jobId: job.id, type: job.type, status: finalJob?.status || 'UNKNOWN', durationMs, durationSeconds: Number((durationMs / 1000).toFixed(3)), workerPid: process.pid }))
     }
   }

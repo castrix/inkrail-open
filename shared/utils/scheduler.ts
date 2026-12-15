@@ -6,6 +6,10 @@ export function nextJakartaRun(localTime = '06:00', from = new Date()) {
   return new Date(Date.UTC(jakartaNow.getUTCFullYear(), jakartaNow.getUTCMonth(), jakartaNow.getUTCDate() + 1, hour, minute) - JAKARTA_OFFSET_MS)
 }
 
+export function syncTranslates(media: string, hostEnabled: boolean, preference?: boolean | null) {
+  return media === 'NOVEL' && hostEnabled && preference !== false
+}
+
 export function validTimezone(value: string) {
   try { new Intl.DateTimeFormat('en', { timeZone: value }).format(); return true } catch { return false }
 }

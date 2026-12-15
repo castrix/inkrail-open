@@ -1,5 +1,5 @@
 import prisma from '~/server/lib/prisma'
-
+import { downloadJobs, mangaPageStates } from '~/server/services/manga-downloads'
 
 export default defineEventHandler(async (event) => {
   const sourceSite = getRouterParam(event, 'sourceSite')!
@@ -12,6 +12,7 @@ export default defineEventHandler(async (event) => {
       slug: true,
       mediaType: true,
       libraryEntries: { select: { library: true } },
+      scrapeJobs: downloadJobs,
       mangaPages: {
         orderBy: { position: 'asc' },
         select: { id: true, sourcePageId: true, downloadStatus: true, error: true }
@@ -26,6 +27,6 @@ export default defineEventHandler(async (event) => {
       slug: novel.slug,
       libraries: novel.libraryEntries.map(entry => entry.library)
     },
-    pages: novel.mangaPages
+    pages: mangaPageStates(novel.mangaPages, novel.scrapeJobs)
   }
 })

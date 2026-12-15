@@ -11,7 +11,7 @@ const command = z.object({
   cwd: absolute.optional()
 }).strict()
 
-// Only a trusted host file can declare actions. Discovery never implies control.
+// Optional host-managed presets. Discovered ports never imply control.
 export const managedAppsSchema = z.array(z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
   name: z.string().trim().min(1).max(64),
@@ -39,6 +39,13 @@ function available(action?: Definition['start']) {
   try {
     return Boolean(action && statSync(action.file).isFile() && (!action.cwd || statSync(action.cwd).isDirectory()))
   } catch { return false }
+}
+
+export function installedPresets() {
+  return registry().filter(app => available(app.start)).map(app => ({
+    id: app.id, name: app.name, port: app.port, icon: app.name.slice(0, 1).toUpperCase(),
+    canRestart: available(app.restart)
+  }))
 }
 
 export function mergeManagedApps(discovered: any[], apps = registry()) {

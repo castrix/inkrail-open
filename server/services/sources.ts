@@ -1,5 +1,7 @@
+import { mangaAvailabilitySchema, parseSourcePages } from './manga-pages'
+export { parseSourcePages } from './manga-pages'
 import { sourceRevision } from './source-revisions'
-import { mangaActivity, downloadJobs } from './manga-downloads'
+import { mangaActivity, mangaPageStates, downloadJobs } from './manga-downloads'
 import { metadataStatus } from './novel-metadata'
 import { withChapterDownloads } from './tachiyomi/chapters'
 import { isBridgeSource } from '../../shared/utils/tachiyomi'
@@ -14,27 +16,27 @@ import type { MangaMetadata, NovelMetadata, ParsedIndex } from '~/shared/scraper
 const ref = z.string().min(1).max(500)
 const url = z.string().url().refine(value => ['http:', 'https:'].includes(new URL(value).protocol))
 const nullable = z.string().nullable().default(null)
-const pageSchema = z.object({ sourcePageId: ref, sourceUrl: url, thumbnailUrl: url, position: z.number().int().positive() })
 const metadataSchema = z.object({ sourceNovelId: ref, sourceUrl: url, indexUrl: url, titleOriginal: z.string().min(1), author: nullable, category: nullable, wordCountLabel: nullable, sourceStatus: nullable, description: nullable, coverUrl: url.nullable().default(null), sourceUpdatedAt: z.coerce.date().nullable().default(null) })
-export function parseSourcePages(input: unknown) {
-  const pages = z.array(pageSchema).parse(input)
-  if (new Set(pages.map(p => p.sourcePageId)).size !== pages.length || new Set(pages.map(p => p.position)).size !== pages.length) throw new Error('Duplicate manga pages')
-  return pages
-}
-
 export async function fetchSourceMetadata(source: string, id: string, options: { forceRefresh?: boolean; revalidate?: boolean } = {}): Promise<MangaMetadata> {
   const manifest = await sourceManifest(source)
   const revision = sourceRevision(source)
   const metadataKey = `metadata:${source}:${revision}:${id}`
   const forceRefresh = options.forceRefresh === true
-  const load = () => invokeSource(source, 'metadata', { id, ...options })
+  const chapterSource = manifest.mediaType === 'MANGA' && manifest.capabilities?.includes('chapterPages')
+  const includePages = manifest.mediaType === 'MANGA' && !isBridgeSource(source) && !chapterSource
+  const load = () => invokeSource(source, 'metadata', { id, ...options, ...(includePages ? {includePages:true} : {}) })
   const raw = forceRefresh || isBridgeSource(source) ? await load() : await cachedSourceSearch(metadataKey, load, options.revalidate)
   const metadata = metadataSchema.parse(raw)
   if (metadata.sourceNovelId !== id) throw new Error('Source returned a different item ID')
-  const pages = manifest.mediaType === 'MANGA' ? parseSourcePages(raw.pages || await invokeSource(source, 'pages', { id })) : []
-  const deferredChapters = isBridgeSource(source) && raw.deferredChapters === true
+  const deferredChapters = (isBridgeSource(source) || chapterSource) && raw.deferredChapters === true
+  if (chapterSource && !deferredChapters) throw new Error('Expected a deferred chapter directory')
+  const pages = manifest.mediaType === 'MANGA' ? parseSourcePages(raw.pages ?? (deferredChapters ? [] : await invokeSource(source, 'pages', { id }))) : []
+  if (deferredChapters && pages.length) throw new Error('Deferred chapters must not include pages')
   const result: MangaMetadata = { ...metadata, sourceSite: source, pages, ...(deferredChapters ? { deferredChapters } : {}), mangaChapters: deferredChapters ? parseDeferredChapters(raw.mangaChapters) : manifest.mediaType === 'MANGA' ? parseMangaChapters(raw.mangaChapters, pages) : undefined, tags: z.array(z.string()).parse(raw.tags || []), language: raw.language || manifest.sourceLanguage, publisher: raw.publisher || null, favoriteCount: raw.favoriteCount || null }
-  if (forceRefresh && result.mangaChapters?.length && revision === sourceRevision(source)) {
+  if (manifest.mediaType === 'MANGA' && raw.mangaAvailability && !deferredChapters && !pages.length && !result.mangaChapters?.length) {
+    result.mangaAvailability = mangaAvailabilitySchema.parse(raw.mangaAvailability)
+  }
+  if (forceRefresh && manifest.mediaType === 'MANGA' && (!deferredChapters || result.mangaChapters?.length) && revision === sourceRevision(source)) {
     // Publish a validated directory to both caches. The page refresh can
     // read the new chapters without issuing a second source request.
     recentManga.prime(mangaKey(source, id, manifest.version), result)
@@ -42,23 +44,46 @@ export async function fetchSourceMetadata(source: string, id: string, options: {
   }
   return result
 }
-export async function fetchSourceDirectory(source: string, id: string): Promise<{ parsed: ParsedIndex, transport: string }> {
+type Directory = { parsed: ParsedIndex, transport: string }
+async function loadDirectory(source: string, id: string): Promise<Directory> {
   const parsed = z.object({ chapters: z.array(z.object({ sourceChapterId: ref, sourceUrl: url, position: z.number().int().positive(), titleOriginal: z.string(), kind: z.enum(['MAIN','EXTRA','ANNOUNCEMENT','UNKNOWN']) })), complete: z.boolean(), expectedCount: z.number().nullable() }).parse(await invokeSource(source, 'chapters', { id }))
   if (!parsed.complete) throw new Error('Source returned an incomplete chapter directory')
   if (new Set(parsed.chapters.map(c => c.sourceChapterId)).size !== parsed.chapters.length) throw new Error('Duplicate chapter IDs')
   return { parsed, transport: 'extension' }
 }
-// Only the source directory is cached. Read the library and download state on every visit.
-const recentChapters = recentRequests<ParsedIndex['chapters']>(32, 60_000)
+// Interactive views and queueing share one validated snapshot. Explicit sync
+// always checks the publisher and replaces any older in-flight read.
+const recentChapters = recentRequests<Directory>(32, 60_000)
+export async function fetchSourceDirectory(source: string, id: string, options: { recent?:boolean, version?:string, requiredIds?:string[] } = {}) {
+  const version = options.version ?? (await sourceManifest(source)).version
+  const key = JSON.stringify([source, sourceRevision(source), version, id])
+  if (options.recent) {
+    let loaded = false
+    const snapshot = await recentChapters(key, () => {
+      loaded = true
+      return loadDirectory(source, id)
+    })
+    // A newer tab may ask for a chapter published since this snapshot.
+    if (loaded || !options.requiredIds?.length) return snapshot
+    const known = new Set(snapshot.parsed.chapters.map(chapter => chapter.sourceChapterId))
+    if (options.requiredIds.every(chapterId => known.has(chapterId))) return snapshot
+  }
+  const directory = await loadDirectory(source, id)
+  recentChapters.prime(key, directory)
+  return directory
+}
 const recentManga = recentRequests<MangaMetadata>(100, 60_000)
 const mangaKey = (source: string, id: string, version: string) => JSON.stringify([source, sourceRevision(source), version, id])
 export function indexedManga(source: string, id: string, version: string) {
   return recentManga(mangaKey(source, id, version), () => fetchSourceMetadata(source, id))
 }
 
-export async function sourceDetails(source: string, id: string, preferLibrary = false) {
+export async function sourceDetails(source: string, id: string, preferLibrary = false, compactIndex = false) {
   const manifest = await sourceManifest(source)
   const novel = manifest.mediaType === 'NOVEL'
+  // The index uses IDs and positions to request previews and downloads from
+  // Inkrail. Keep the full URLs in the cached metadata and normal API response.
+  const compact = compactIndex && !isBridgeSource(source)
   // The saved index reads its metadata locally and updates the directory in
   // the background. Don't force a second copy of that scrape on the way in.
   if (novel && preferLibrary) {
@@ -70,7 +95,7 @@ export async function sourceDetails(source: string, id: string, preferLibrary = 
   }
   const [metadata, chapters, local] = await Promise.all([
     novel ? fetchSourceMetadata(source, id) : indexedManga(source, id, manifest.version),
-    novel ? recentChapters(JSON.stringify([source, sourceRevision(source), manifest.version, id]), async () => (await fetchSourceDirectory(source, id)).parsed.chapters) : [],
+    novel ? fetchSourceDirectory(source, id, { recent:true, version:manifest.version }).then(result => result.parsed.chapters) : [],
     prisma.novel.findUnique({
       where: { sourceSite_sourceNovelId: { sourceSite: source, sourceNovelId: id } },
       select: {
@@ -85,17 +110,24 @@ export async function sourceDetails(source: string, id: string, preferLibrary = 
   ])
   rememberSourceCovers(source, [metadata])
   const byChapter = new Map(local?.chapters?.map(chapter => [chapter.sourceChapterId, chapter]))
-  const byPage = new Map(local?.mangaPages?.map(page => [page.sourcePageId, page]))
+  const localPages = mangaPageStates(local?.mangaPages || [], local?.scrapeJobs || [])
+  const byPage = new Map(localPages.map(page => [page.sourcePageId, page]))
   const torrent = manifest.capabilities?.includes('torrent')
-  const byPosition = new Map(torrent ? local?.mangaPages?.map(page => [page.position, page]) : [])
+  const byPosition = new Map(torrent ? localPages.map(page => [page.position, page]) : [])
   return {
     ...metadata, activity: mangaActivity(local?.scrapeJobs || []), syncSchedule: local?.syncSchedule,
     isTorrent: torrent, sourceName: manifest.name, repoBadge: manifest.repoBadge, sourceLanguage: metadata.language || manifest.sourceLanguage, contentWarning: manifest.contentWarning,
     metadataTranslation: novel && local ? await metadataStatus(local) : undefined,
-    ...(metadata.deferredChapters ? { mangaChapters: withChapterDownloads(metadata.mangaChapters || [], local?.mangaPages || []) } : {}),
+    ...(metadata.deferredChapters ? { mangaChapters: withChapterDownloads(metadata.mangaChapters || [], localPages) } : {}),
     mediaType: manifest.mediaType, contentRating: manifest.contentRating,
-    chapters: chapters.map(chapter => ({ ...chapter, local: byChapter.get(chapter.sourceChapterId) ?? null })),
-    pages: metadata.pages.map(page => ({ ...page, local: byPage.get(page.sourcePageId) ?? byPosition.get(page.position) ?? null })),
+    chapters: chapters.map(chapter => ({
+      ...(compact ? {sourceChapterId:chapter.sourceChapterId, position:chapter.position, titleOriginal:chapter.titleOriginal, kind:chapter.kind} : chapter),
+      local: byChapter.get(chapter.sourceChapterId) ?? null
+    })),
+    pages: metadata.pages.map(page => ({
+      ...(compact ? {sourcePageId:page.sourcePageId, position:page.position} : page),
+      local: byPage.get(page.sourcePageId) ?? byPosition.get(page.position) ?? null
+    })),
     localNovel: local && (!novel || local.libraryEntries.length || local.chapters?.length) ? { id: local.id, slug: local.slug, libraries: local.libraryEntries.map(entry => entry.library) } : null
   }
 }

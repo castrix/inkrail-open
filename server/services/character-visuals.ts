@@ -1,3 +1,4 @@
+import { beginJob, checkCancellation, finishCancellation, withCancellation } from './job-cancellation'
 import { copyFile, mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import sharp from 'sharp'
@@ -59,7 +60,7 @@ export async function queueCharacterImage(entryId: string) {
 export async function queueCharacterSkinDetection(entryId: string) {
   const profile = await prisma.characterVisualProfile.findUnique({ where: { entryId } })
   if (!profile) throw createError({ statusCode: 404, statusMessage: 'Refresh character candidates first' })
-  const active = await prisma.scrapeJob.findFirst({ where: { type: 'DETECT_CHARACTER_SKINS', payload: profile.id, status: { in: ['PENDING', 'RUNNING'] } } })
+  const active = await prisma.scrapeJob.findFirst({ where: { type: 'DETECT_CHARACTER_SKINS', payload: profile.id, status: { in: ['PENDING', 'RUNNING', 'CANCEL_REQUESTED'] } } })
   if (active) return { job: active, queued: false }
   await prisma.characterVisualProfile.update({ where: { id: profile.id }, data: { skinDetectionStatus: 'QUEUED', skinDetectionError: null } })
   const job = await prisma.scrapeJob.create({ data: { novelId: profile.novelId, type: 'DETECT_CHARACTER_SKINS', payload: profile.id, total: 1, priority: 15 } })
@@ -93,7 +94,8 @@ const SKIN_SCHEMA = {
 }
 
 export async function processCharacterSkinDetectionJob(jobId: string) {
-  const job = await prisma.scrapeJob.update({ where: { id: jobId }, data: { status: 'RUNNING', startedAt: new Date(), attempts: { increment: 1 }, error: null } })
+  const job = await beginJob(jobId)
+  if (!job) return
   if (!job.payload) throw new Error('Skin detection job has no profile')
   const profile = await prisma.characterVisualProfile.findUniqueOrThrow({ where: { id: job.payload }, include: { entry: true, novel: true, skins: true } })
   const workdir = resolve(dataRoot(), 'character-skin-detection', job.id)
@@ -103,7 +105,8 @@ export async function processCharacterSkinDetectionJob(jobId: string) {
     const aliases = [profile.entry.originalName, ...JSON.parse(profile.entry.aliasesJson || '[]')].filter(Boolean)
     const visualWords = /衣|袍|裙|甲|髮|发|眸|眼|容貌|面容|模樣|样貌|外貌|白髮|白发|黑髮|黑发|紅衣|红衣|白衣|青衣|紫衣|金袍|帝袍|龍袍|龙袍|面具|斗笠|易容|化身|分身|形態|形态|鎧|铠|冠|傷|伤|疤|老去|少年|青年/
     const observations: string[] = []
-    for (const chapter of chapters) {
+    for (const [index,chapter] of chapters.entries()) {
+      if (index % 50 === 0) await checkCancellation(job.id)
       const source = await readFile(chapter.sourcePath!, 'utf8').catch(() => '')
       for (const paragraph of source.split(/\r?\n\s*\r?\n/)) {
         if (aliases.some((name: string) => paragraph.includes(name)) && visualWords.test(paragraph)) observations.push(`[Chapter ${chapter.position}] ${paragraph.replace(/^#+\s*/, '').slice(0, 700)}`)
@@ -117,6 +120,7 @@ export async function processCharacterSkinDetectionJob(jobId: string) {
     const prompt = `Analyze the Chinese-source excerpts for ${profile.entry.originalName}. Identify only visually meaningful, persistent character designs or transformations suitable as distinct illustration skins. Ignore mood, lighting, dirt, brief damage, and ordinary one-off clothing. Existing skins occur at chapters: ${profile.skins.map(s => s.introducedAtPosition).join(', ') || 'none'}. Return concise spoiler-free ${target} names and visual descriptions. Names and descriptions must be fully written in ${target} with no Han characters; only the evidence field may remain Chinese. The introduction position must be the earliest exact excerpt that establishes the design. Evidence should be short Chinese excerpts. Do not describe plot outcomes.\n\n${observations.join('\n\n')}`
     const config = translationConfig()
     await runCodex(workdir, prompt, config.model, config.reasoningEffort, job.id)
+    await checkCancellation(job.id)
     const result = JSON.parse(await readFile(resolve(workdir, 'result.json'), 'utf8')) as { proposals: Array<{ introducedAtPosition: number, name: string, description: string, changeType: string, confidence: number, evidence: string[] }> }
     let created = 0
     const occupiedPositions = profile.skins.map(skin => ({ position: skin.introducedAtPosition, changeType: skin.changeType, isDefault: skin.isDefault }))
@@ -137,21 +141,23 @@ export async function processCharacterSkinDetectionJob(jobId: string) {
       prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'COMPLETED', progress: 1, completedAt: new Date(), error: created ? null : 'Scan completed; no new persistent visual changes found.' } })
     ])
   } catch (error) {
+    if (await finishCancellation(job.id)) return
     const message = error instanceof Error ? error.message : String(error)
     await prisma.$transaction([
       prisma.characterVisualProfile.update({ where: { id: profile.id }, data: { skinDetectionStatus: 'FAILED', skinDetectionError: message } }),
-      prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'FAILED', error: message, completedAt: new Date() } })
+      prisma.scrapeJob.update({ where: { id: job.id, status:'RUNNING' }, data: { status: 'FAILED', error: message, completedAt: new Date() } })
     ])
     throw error
   } finally { await rm(workdir, { recursive: true, force: true }).catch(() => undefined) }
 }
 
-async function runCodexImage(workdir: string, prompt: string, referenceImage?: string | null) {
-  await codexWorker.run({ cwd: workdir, prompt, referenceImage, sandbox: 'workspace-write' })
+async function runCodexImage(id: string, workdir: string, prompt: string, referenceImage?: string | null) {
+  await withCancellation(id, signal => codexWorker.run({ cwd: workdir, prompt, referenceImage, sandbox: 'workspace-write', signal }))
 }
 
 export async function processCharacterImageJob(jobId: string) {
-  const job = await prisma.scrapeJob.update({ where: { id: jobId }, data: { status: 'RUNNING', startedAt: new Date(), attempts: { increment: 1 }, error: null } })
+  const job = await beginJob(jobId)
+  if (!job) return
   if (!job.payload) throw new Error('Character image job has no skin')
   const skin = await prisma.characterSkin.findUniqueOrThrow({ where: { id: job.payload }, include: { profile: { include: { novel: true, entry: true, skins: true } } } })
   const workdir = resolve(dataRoot(), 'character-image-work', job.id)
@@ -164,7 +170,8 @@ export async function processCharacterImageJob(jobId: string) {
     await writeAtomic(resolve(workdir, 'prompt.txt'), skin.prompt)
     const reference = skin.profile.skins.find(item => item.id !== skin.id && item.isDefault && item.status === 'APPROVED' && item.imagePath)
       || skin.profile.skins.find(item => item.id !== skin.id && item.status === 'APPROVED' && item.imagePath)
-    await runCodexImage(workdir, skin.prompt, reference?.imagePath)
+    await runCodexImage(job.id, workdir, skin.prompt, reference?.imagePath)
+    await checkCancellation(job.id)
     const files = await readdir(workdir)
     const generated = files.includes('character.png') ? 'character.png' : files.find(file => IMAGE_EXTENSIONS.has(extname(file).toLowerCase()) && !file.includes('full'))
     if (!generated) throw new Error('Codex finished without creating an image file')
@@ -199,11 +206,12 @@ export async function processCharacterImageJob(jobId: string) {
       prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'COMPLETED', progress: 1, completedAt: new Date() } })
     ])
   } catch (error) {
+    if (await finishCancellation(job.id)) return
     const message = error instanceof Error ? error.message : String(error)
     await prisma.$transaction([
       prisma.characterSkin.update({ where: { id: skin.id }, data: { status: 'FAILED', error: message } }),
       prisma.characterVisualProfile.update({ where: { id: skin.profileId }, data: { status: 'FAILED', error: message } }),
-      prisma.scrapeJob.update({ where: { id: job.id }, data: { status: 'FAILED', error: message, completedAt: new Date() } })
+      prisma.scrapeJob.update({ where: { id: job.id, status:'RUNNING' }, data: { status: 'FAILED', error: message, completedAt: new Date() } })
     ])
     throw error
   } finally {

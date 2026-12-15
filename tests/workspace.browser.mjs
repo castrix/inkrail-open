@@ -32,7 +32,7 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' manages source s
     let owner = true, local = true, remoteEnabled = false, failed = true, resumed = false
     const sessions = { alpha:'CLOSED', beta:'VERIFICATION_REQUIRED' }
     const lastReady = {}
-    let waiting = 2, failHistory = false
+    let waiting = 2, failHistory = false, logs = 0
     let workers = snapshot, busy = {...zero, manga:1, translation:1}
     await p.route('**/api/**',async r=>{
       const req = r.request(), url = new URL(req.url()), path = url.pathname
@@ -72,14 +72,22 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' manages source s
         return reply({results:[],hasNext:false})
       }
       if (path === '/api/sources/beta/books/orchard') return reply({data:{code:'WAITING_FOR_ACCESS'}, statusCode:409},100,409)
+      if (path === '/api/jobs/partial/logs') {
+        logs++
+        const current = {number:2, status:'PARTIAL', progress:7, total:12, started:time, updated:time, message:'One chapter failed.'}
+        const previous = [{ ...current, number:1, status:'RATE_LIMITED', message:'Chapter 5 · Source returned HTTP 429 (too many requests). Cooldown until 15 Dec, 10:10:16 WIB.' }]
+        return reply({created:time,source:'Paper House',pacing:false,current,previous,items:[{label:'Chapter 8',message:'Chapter text unavailable.'}]},380)
+      }
       if (path === '/api/jobs/workers') return reply({...workers,busy})
       if (path === '/api/jobs/active') return reply({total:resumed?0:1,items:resumed?[]:[attention], counts:zero})
       if (path === '/api/jobs') {
+        const asOf = Date.now(), finishAt = asOf + 285_000
+        const estimate = { asOf, finishAt, timed:1, measuring:0, blocked:resumed?1:32 }
         const category = url.searchParams.get('category')
         const disabled = {...attention, id:'disabled',status:'PAUSED', canResume:false, novel:{...novel, titleOriginal:'A Map of Mirrors'}, error:'Source disabled.'}
         const items = category === 'novel' ? (resumed ? [disabled] : [attention, {...attention,id:'partial',status:'PARTIAL',novel:{...novel,titleOriginal:'The Midnight Train'}},disabled]) : []
         if (category === 'translation' && busy.translation) {
-          items.push({...attention,id:'running',type:'TRANSLATE_CHAPTER',status:'RUNNING',isWorking:true,canResume:false})
+          items.push({...attention,id:'running',estimate:{basis:'history',finishAt},type:'TRANSLATE_CHAPTER',status:'RUNNING',isWorking:true,canResume:false})
         }
         const page = Number(url.searchParams.get('historyPage') || 1)
         const total = category === 'novel' && resumed ? 11 : 0
@@ -92,7 +100,7 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' manages source s
         }
         const count = category === 'novel' ? (resumed?1:32):0
         const queueTotal = count + (busy[category] || 0)
-        return reply({category,counts:{...busy,novel:resumed?1:32}, total:queueTotal+total, items, queueTotal,
+        return reply({category,estimate,counts:{...busy,novel:resumed?1:32}, total:queueTotal+total, items, queueTotal,
           history:{page, pageSize:5, pageCount:Math.max(1,Math.ceil(total/5)),total},
           hasMore:count>25, attention:count, resumable:Math.max(0,count-1)},180)
       }
@@ -110,7 +118,7 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' manages source s
         await p.setViewportSize({width,height:874})
         await p.waitForTimeout(60)
         const overflow = await p.evaluate(() => Math.max(document.documentElement.scrollWidth-innerWidth,
-          ...[...document.querySelectorAll('.session-row,.session-controls,.queue-heading,.history-header,.history-pager,.history-row,.worker-range,.worker-range label,.worker-range span,.range-control')].map(el=>el.scrollWidth-el.clientWidth)))
+          ...[...document.querySelectorAll('.session-row,.session-controls,.queue-heading,.history-header,.history-pager,.history-row,.worker-range,.worker-range label,.worker-range span,.range-control,.job-time,.queue-time')].map(el=>el.scrollWidth-el.clientWidth)))
         assert.ok(overflow<=1, 'overflow at '+width+'px: '+overflow)
         const wrapped = await p.locator('.worker-range label').evaluateAll(names=>names.filter(el=>el.clientHeight>parseFloat(getComputedStyle(el).lineHeight)+1).map(el=>el.textContent))
         assert.deepEqual(wrapped,[],'worker labels at '+width+'px')
@@ -128,6 +136,15 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' manages source s
     assert.equal(await p.locator('.worker-activity.active').count(),2)
     assert.match(await slider.getAttribute('aria-describedby'),/worker-activity-translation/)
     assert.equal(await slider.inputValue(),'2')
+    await p.locator('.job-time').getByText(/WIB/).waitFor()
+    const countdown = p.locator('.job-time .timing')
+    const initial = await countdown.innerText()
+    assert.match(initial,/^~4m \d+s left$/)
+    await p.waitForFunction(text=>document.querySelector('.job-time .timing')?.textContent!==text,initial,{timeout:2900})
+    assert.match(await p.locator('.queue-time').innerText(),/32 on hold/)
+    await p.locator('.workspace-queue').evaluate(el=>el.scrollIntoView({block:'start'}))
+    await shot('queue-eta')
+    await p.evaluate(()=>scrollTo(0,0))
     await fit()
     await shot('workers-active')
     const manga = p.getByRole('slider',{name:'Manga',exact:true})
@@ -178,6 +195,21 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' manages source s
     await p.locator('.workspace-queue').evaluate(el=>el.scrollIntoView({block:'start'}))
     await p.waitForTimeout(350)
     await shot('workspace')
+    assert.equal(logs,0)
+    await p.locator('.queue-row',{hasText:'The Midnight Train'}).getByRole('button',{name:'Logs'}).tap()
+    const logDialog = p.getByRole('dialog',{name:'Job logs'})
+    await logDialog.getByText('Loading job logs').or(logDialog.locator('[aria-label="Loading job logs"]')).first().waitFor()
+    await logDialog.getByText(/HTTP 429/).waitFor()
+    assert.equal(logs,1)
+    assert.ok((await logDialog.innerText()).includes('Chapter 8'))
+    assert.ok((await logDialog.innerText()).includes('Attempt 2'))
+    assert.equal(await logDialog.getByRole('link',{name:'Open download settings'}).getAttribute('href'),'/download-settings')
+    await shot('job-log')
+    await p.setViewportSize({width:320,height:690})
+    assert.equal(await logDialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
+    await p.setViewportSize({width:402,height:874})
+    await button('Close dialog').tap()
+    await logDialog.waitFor({state:'detached'})
     await p.getByRole('link',{name:'Browser sessions'}).tap()
     await p.waitForURL('**/settings?source=beta')
     await p.getByText('Verify on PC',{exact:true}).waitFor()
@@ -334,4 +366,99 @@ for (const engine of [webkit, chromium]) test(engine.name() + ' manages source s
     await p.waitForURL('**/settings?source=beta')
     assert.deepEqual(errors,[])
   } finally { await browser.close() }
+})
+
+for (const engine of [webkit,chromium]) test(engine.name()+' confirms scoped cancellation, handles stale selections and keeps Cancel distinct from Resume',async()=>{
+  const browser=await engine.launch()
+  try {
+    const page=await browser.newPage({viewport:{width:402,height:874},hasTouch:true,isMobile:true,serviceWorkers:'block'})
+    page.setDefaultTimeout(9000)
+    const errors=[], mutations=[]
+    page.on('pageerror',e=>errors.push(e.message))
+    let stale=true, single=false, bulk=false, stop=false
+    const row=(id,status,extra={})=>({...attention,id,status,canResume:['FAILED','PARTIAL'].includes(status),
+      isWorking:status==='RUNNING',cancelKey:'row-'+id,...extra})
+    const failed=()=>({count:157-Number(single),key:stale?'first':single?'current':'changed'})
+    await page.route('**/api/**',async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname
+      const reply=(json,status=200)=>route.fulfill({json,status}).catch(()=>{})
+      if(req.method()!=='GET'){
+        mutations.push([path,req.postDataJSON()])
+        if(path!=='/api/jobs/cancel')return reply({},500)
+        const input=req.postDataJSON()
+        if(input.group==='failed'&&stale){
+          stale=false
+          return reply({statusMessage:'The queue changed. Review the jobs and try again.'},409)
+        }
+        if(input.id==='failure')single=true
+        if(input.id==='run')stop=true
+        if(input.group==='failed')bulk=true
+        return reply({canceled:input.group?156:stop?0:1,cancellationRequested:stop?1:0,paused:0})
+      }
+      if(path==='/api/jobs/workers')return reply(snapshot)
+      if(path==='/api/jobs/active')return reply({items:[],counts:{...zero,novel:1},total:1})
+      if(path==='/api/jobs'){
+        const items=[row('run',stop?'CANCEL_REQUESTED':'RUNNING',stop?{cancelKey:null,isWorking:true}:{}),
+          row('queued','PENDING'),row('other','PENDING'),row('partial','PARTIAL',{novel:{...novel,titleOriginal:'Silver Tide'}})]
+        if(!single)items.push(row('failure','FAILED',{error:'Temporary error'}))
+        if(!bulk)items.push(row('hidden','FAILED'))
+        const count=bulk?0:failed().count
+        return reply({category:'novel',items,counts:{...zero,novel:4+count},total:4+count,queueTotal:4+count,
+          history:{page:1,pageSize:5,pageCount:1,total:0},attention:1+count,resumable:1+count,hasMore:!bulk,
+          cancelGroups:{running:{count:stop?0:1,key:'active'},queued:{count:2,key:'queued'},failed:bulk?{count:0,key:'empty'}:failed()}})
+      }
+      if(path.endsWith('/features'))return reply({translation:false})
+      return reply({})
+    })
+    await page.goto(origin+'/login')
+    await page.waitForFunction(()=>document.querySelector('#__nuxt').__vue_app__?.config.globalProperties.$router)
+    await page.evaluate(()=>document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router.push('/admin'))
+    const button=name=>page.getByRole('button',{name,exact:true})
+    await button('Cancel failed').waitFor()
+    const dialog=page.getByRole('dialog')
+    for(const width of [320,375,402,430,700,1024]){
+      await page.setViewportSize({width,height:874})
+      await page.waitForTimeout(80)
+      const sizes=await page.evaluate(()=>({
+        overflow:Math.max(document.documentElement.scrollWidth-innerWidth,...[...document.querySelectorAll('.queue-row,.queue-heading,.queue-controls,.queue-bulk')].map(el=>el.scrollWidth-el.clientWidth)),
+        min:Math.min(...[...document.querySelectorAll('.cancel-action')].map(el=>Math.min(el.offsetHeight,el.offsetWidth)))
+      }))
+      assert.ok(sizes.overflow<=1,'overflow at '+width+': '+sizes.overflow)
+      assert.ok(sizes.min>=44,'tap size at '+width+': '+sizes.min)
+    }
+    await page.setViewportSize({width:402,height:874})
+    await button('Cancel queued').tap()
+    await dialog.getByText('2 queued jobs',{exact:true}).waitFor()
+    await button('Go back').tap()
+    await button('Cancel failed').tap()
+    await dialog.getByText('157 failed jobs',{exact:true}).waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state:'detached'})
+    assert.equal(mutations.length,0)
+    await button('Cancel failed').tap()
+    await button('Cancel 157 jobs').tap()
+    await page.getByText('The queue changed. Review the jobs and try again.').waitFor()
+    const rows=page.locator('.queue-row')
+    await rows.filter({hasText:'Temporary error'}).getByRole('button',{name:'Cancel',exact:true}).tap()
+    await dialog.getByText(novel.titleOriginal,{exact:true}).waitFor()
+    await button('Cancel job').tap()
+    await page.getByText('Canceled 1 job.').waitFor()
+    await button('Cancel failed').tap()
+    await button('Cancel 156 jobs').tap()
+    await page.getByText('Canceled 156 jobs.').waitFor()
+    await button('Cancel failed').waitFor({state:'detached'})
+    await page.getByText('Silver Tide',{exact:true}).waitFor()
+    await rows.first().getByRole('button',{name:'Cancel',exact:true}).tap()
+    await dialog.getByText(/safe point/).waitFor()
+    await button('Cancel job').tap()
+    await rows.first().getByText('Stopping…',{exact:true}).waitFor()
+    assert.equal(await rows.first().getByRole('button').count(),0)
+    assert.deepEqual(mutations,[
+      ['/api/jobs/cancel',{category:'novel',key:'first',group:'failed'}],
+      ['/api/jobs/cancel',{category:'novel',key:'row-failure',id:'failure'}],
+      ['/api/jobs/cancel',{category:'novel',key:'current',group:'failed'}],
+      ['/api/jobs/cancel',{category:'novel',key:'row-run',id:'run'}]
+    ])
+    assert.deepEqual(errors,[])
+  } finally {await browser.close()}
 })

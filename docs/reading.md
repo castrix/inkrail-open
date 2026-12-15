@@ -18,7 +18,7 @@ For a saved manga with a chapter list, choose **Sync now** from Library or its s
 
 ## Read a novel in Indonesian
 
-When translation workers are enabled, saving a novel in another language queues its title, description and metadata. Use **ID** on a title to request a missing translation. Tinted original text remains visible while the worker is busy. Choose the original language to switch back.
+When translation workers are enabled, saving a novel in another language queues its title, description and metadata. Use **ID** on a title to request a missing translation. During the first translation, tinted original text remains visible. Later updates keep the last Indonesian version visible. A changed word count or publication status in a recognized format updates without translating the whole listing again. Choose the original language to switch back.
 
 Chapter translation is separate. Open a chapter to switch languages or queue the missing text where translation is available. See [Workspace](workspace.md) for progress.
 
@@ -30,6 +30,8 @@ Chapter translation is separate. Open a chapter to switch languages or queue the
 2. Use **Save offline** from the novel. On a secure connection with browser storage support, this can save chapters on that device. Keep the tab open until saving finishes.
 3. Open **More → Offline library** or the bookmark in the header. Use the same browser and address that saved the book.
 
-On plain HTTP away from localhost, **Save offline** adds the title to the EPUB export list. While still connected to the host, open **Offline library**, export the EPUB and save it to a reading app such as Books. A title in the export list is only a reference until you download the file.
+On plain HTTP, **Save offline** starts building an EPUB on the host. You can leave the page while it builds. Open **Offline library** with the bookmark icon to see the chapter count and progress. If any chapters are missing, use **Chapters** to finish downloading them. Inkrail reuses the finished file and rebuilds it when chapters or translations change.
+
+Once **Download** appears, tap it and keep the page open while the file transfers. If the browser doesn’t prompt you, tap **Save file**. On iPhone, open the EPUB in Downloads and choose **Share → Books**. The EPUB is available offline once you save it to your device.
 
 Clearing site data can remove browser copies and export references. It leaves downloaded EPUB files and the host library intact.

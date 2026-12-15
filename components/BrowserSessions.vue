@@ -29,7 +29,7 @@ async function check(source: SessionSource, manual = false) {
   if (!manual && !source.running && states.value[id]?.status === 'CLOSED' && !problems.value[id]) return
   work.value[id] = 'status'
   try {
-    states.value[id] = await $fetch<BrowserSession>(sessionPath(id))
+    states.value[id] = await $fetch(sessionPath(id)) as BrowserSession
     delete problems.value[id]
   } catch { problems.value[id] = 'Could not check this session.' }
   finally { delete work.value[id] }
@@ -64,7 +64,7 @@ async function resumeWaiting(id: string) {
   delete problems.value[id]
   delete resumed.value[id]
   try {
-    const result = await $fetch<{ resumed: number }>(`/api/sources/${encodeURIComponent(id)}/resume`, {method:'POST'})
+    const result = await $fetch<{ resumed: number }>('/api/sources/' + encodeURIComponent(id) + '/resume', {method:'POST'})
     resumed.value[id] = result.resumed ? `Resumed ${result.resumed} download${result.resumed === 1 ? '' : 's'}.` : 'No waiting downloads.'
     await refresh()
   } catch (e:any) {
@@ -77,7 +77,7 @@ async function manage(id: string, action: 'open' | 'close') {
   work.value[id] = action
   delete problems.value[id]
   try {
-    states.value[id] = await $fetch<BrowserSession>(sessionPath(id), { method:'POST', body:{ action } })
+    states.value[id] = await $fetch(sessionPath(id), { method:'POST', body:{ action } }) as BrowserSession
   } catch (e: any) {
     problems.value[id] = e.data?.statusMessage || 'Could not change this session.'
     if ([401,403].includes(e.statusCode)) await reload()
@@ -141,6 +141,8 @@ async function allowRemote(event: Event) {
             Last ready {{ readyTime(states[s.id].lastReadyAt!) }}. Inkrail will reuse this profile.
           </p>
           <p v-else-if="states[s.id]?.status === 'ERROR'" class="problem">Check browser support on the host PC and try again.</p>
+          <template v-if="data.owner && s.enabled">
+          </template>
           <div v-if="data.owner && s.enabled && s.waiting && states[s.id]" class="session-waiting">
             <span>{{ s.waiting }} {{ s.waiting === 1 ? 'download' : 'downloads' }} waiting</span>
             <button class="session-action" :disabled="!!work[s.id] || ['OPENING','VERIFICATION_REQUIRED'].includes(states[s.id]?.status)"

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { baiduSettings, runBaiduSync } from '../server/services/baidu-sync'
+import { BaiduError } from '../server/services/baidu-transport'
 
 vi.mock('../server/lib/prisma', () => ({ default: { scrapeJob: { findMany: async () => [
   { payload: JSON.stringify({ torrent: { hash: 'hash' } }) }
@@ -19,6 +20,7 @@ async function file(name: string, body = 'abc') {
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'inkrail-baidu-'))
   vi.stubEnv('DATA_DIR', root)
+  await baiduSettings(false)
 })
 afterEach(async () => {
   vi.unstubAllEnvs()
@@ -71,4 +73,45 @@ it('resumes a requested initial backup outside the 2 AM window, including a part
   await runBaiduSync(day(1, 13), api, true)
   expect(api.uploadGroup.mock.lastCall?.[0].length).toBe(3)
   expect(await baiduSettings()).toMatchObject({initialPending:false, totalFiles:4, checkedFiles:4})
+})
+
+it('refills native slots across folders while the first file stalls, retrying only failures', async () => {
+  for (const name of ['library/alpha/a.jpg', 'library/beta/b.jpg', 'archives/probe.zip']) await file(name)
+  const api = { ...client(), uploadConcurrency: 2 }
+  let release!: () => void
+  const stalled = new Promise<void>(resolve => { release = resolve })
+  let running = 0, peak = 0
+  api.upload.mockImplementation(async (_local, remote) => {
+    peak = Math.max(++running, peak)
+    try {
+      if (remote.endsWith('a.jpg')) await stalled
+      if (remote.endsWith('b.jpg')) throw new Error('Network')
+      if (remote.endsWith('probe.zip')) release()
+    } finally { running-- }
+  })
+  await runBaiduSync(day(2), api, true)
+  expect(peak).toBe(2)
+  expect(await baiduSettings()).toMatchObject({ initialPending:true, checkedFiles:2 })
+  api.upload.mockClear().mockResolvedValue(undefined)
+  await runBaiduSync(day(3), api, true)
+  expect(api.upload.mock.calls.map(call => call[1])).toEqual(['/inkrail-open/library/beta/b.jpg'])
+  expect(await baiduSettings()).toMatchObject({ initialPending:false, checkedFiles:3 })
+})
+
+it('drains started work on pause and stops submitting after a provider limit', async () => {
+  for (const name of ['a','b','c','d','e','f']) await file('library/' + name)
+  const api = { ...client(), uploadConcurrency: 2 }
+  api.upload.mockImplementationOnce(async () => { await baiduSettings(true) })
+  await runBaiduSync(day(2), api, true)
+  const paused = await baiduSettings()
+  expect(paused).toMatchObject({ paused:true, running:false, initialPending:true })
+  expect(paused.checkedFiles).toBe(api.upload.mock.calls.length)
+  expect(paused.checkedFiles).toBeLessThan(6)
+  await baiduSettings(false)
+  api.upload.mockClear().mockRejectedValueOnce(new BaiduError('remote:429'))
+  await expect(runBaiduSync(day(3), api, true)).rejects.toThrow('429')
+  expect(api.upload.mock.calls.length).toBeLessThanOrEqual(2)
+  expect(await baiduSettings()).toMatchObject({ running:false, initialPending:true })
+  await runBaiduSync(day(4), api, true)
+  expect(await baiduSettings()).toMatchObject({ initialPending:false, checkedFiles:6 })
 })

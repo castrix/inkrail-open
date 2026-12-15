@@ -2,11 +2,17 @@
 
 A self-hosted library for novels and manga. Organize books on your PC, browse sources from a phone and read in the browser. The host handles downloads, scheduled updates and optional translation.
 
+[Download v1.0.0 for Windows x64](https://github.com/castrix/inkrail-open/releases/download/v1.0.0/InkrailOpen-v1.0.0-windows-x64.zip) · [Release notes](docs/releases/v1.0.0.md)
+
 [Get started](docs/README.md) · [Windows setup](docs/launcher.md) · [Source catalog](https://github.com/castrix/inkrail-sources) · [Release guide](docs/release.md)
 
 <img src="public/docs-media/shelves.webp" width="245" alt="Inkrail library grid"> <img src="public/docs-media/manga.webp" width="245" alt="Manga chapter list with instant and scheduled sync"> <img src="public/docs-media/reader.webp" width="245" alt="Novel reader">
 
 The screenshots use fictional books and original demo artwork. A new installation starts with an empty library and no installed sources.
+
+## Back up your library
+
+Save your books to a private Cloudflare R2 bucket or Baidu Netdisk. On a new host, choose **Restore from cloud** to read from the CDN or download a local copy. Both services are optional and start switched off. See the [setup and recovery guide](docs/hosting.md#cloud-backups-and-cdn) and the walkthroughs for [R2](public/docs-media/cloud-setup.mp4) and [Baidu](public/docs-media/baidu-setup.mp4).
 
 ## Run Inkrail
 
@@ -30,7 +36,7 @@ Open **Help & docs** from the sign-in screen, **More** or **Settings**. The same
 - [Library](docs/library.md) covers independent shelf layouts, visibility filters and restoring a deleted library.
 - [Browse](docs/browse.md) explains signed Inkrail sources, compatible Tachiyomi extensions, repository management and migration.
 - [Reading](docs/reading.md) covers saved downloads, manga **Sync now**, translations and EPUB exports.
-- [Workspace](docs/workspace.md) explains active workers, queue recovery and separate daily schedules for novels and manga.
+- [Workspace](docs/workspace.md) explains worker allocation, time estimates, job logs, cancellation and daily schedules.
 - [Settings](docs/hosting.md) covers browser sessions, Apps, translation and optional storage services.
 - [Archives](docs/archives.md) covers ZIP and CBZ previews, downloads and playback.
 

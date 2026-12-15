@@ -1,7 +1,12 @@
 <script setup lang="ts">
+import { isBridgeSource } from '~/shared/utils/tachiyomi'
 const props = defineProps<{ source: string, item: any, icon?: string, list?: boolean, novel?: boolean }>()
 const href = computed(() => `/sources/${props.source}/books/${encodeURIComponent(props.item.sourceNovelId)}`)
-const cover = computed(() => props.item.coverUrl ? `/api/sources/${props.source}/cover/${encodeURIComponent(props.item.sourceNovelId)}` : null)
+const cover = computed(() => {
+  if (!props.item.coverUrl) return null
+  const url = `/api/sources/${props.source}/cover/${encodeURIComponent(props.item.sourceNovelId)}`
+  return isBridgeSource(props.source) ? url : url + '?thumb=1'
+})
 const chapters = computed(() => props.item.chapterCount
   ? props.item.chapterCount.toLocaleString('en-US') + ' ch.'
   : props.item.latestChapter ? 'Ch. ' + props.item.latestChapter : null)

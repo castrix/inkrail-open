@@ -37,7 +37,10 @@ async function installSources(dir) {
       export default {
         metadata: () => ({}),
         resolve: ({url}) => ({id: new URL(url).pathname.slice(1)}),
-        chapter: () => { throw Error('WAITING_FOR_ACCESS') },
+        chapter: ({testLimit}) => {
+          if (testLimit) throw Object.assign(new Error('rate'),{statusCode:429, data:{ retryAfterMs:180000, secret:'PRIVATE' }})
+          throw Error('WAITING_FOR_ACCESS')
+        },
         async browser({action,verificationUrl}) {
           if (verificationUrl) appendFileSync(join(process.env.DATA_DIR,'target'),verificationUrl)
           if (action === 'open') {
@@ -186,6 +189,101 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
     assert.equal(await db.scrapeJob.count(),0)
   })
 
+
+  await t.test('an owner can register, edit and remove a port, and explicitly start an existing host file',async()=>{
+    const port=Number(await freePort())
+    const other=Number(await freePort())
+    const folder=join(dir,'Host App')
+    await mkdir(folder)
+    const starter=join(folder,'launch.mjs')
+    const marker=join(folder,'ready')
+    const url='http://127.0.0.1:'+port
+    const stopPath='/'+randomBytes(18).toString('hex')
+    await writeFile(starter,[
+      'import {writeFileSync} from "node:fs"',
+      'import {createServer} from "node:http"',
+      'const server=createServer((req,res)=>{res.end("ok");if(req.url==='+JSON.stringify(stopPath)+')server.close()})',
+      'server.listen('+port+',"127.0.0.1",()=>writeFileSync("ready",process.env.OWNER_PASSWORD?"leaked":"running"))',
+      'setTimeout(()=>server.close(),15000).unref()'
+    ].join('\n'))
+    const target='apps/registry'
+    const input={action:'save',name:'Test reader',port,protocol:'http',path:'/reader',starter:''}
+    await post(target,input,{auth:false,status:401})
+    await post(target,input,{origin:'https://other.example',status:403})
+    await post(target,{...input,port:65536},{status:400})
+    await post(target,{...input,path:'//other.example'},{status:400})
+    await post(target,{...input,starter},{status:403})
+    await post(target,{...input,starter:'npm run start',password},{status:400})
+    const {id}=await post(target,input,{remote:true})
+    await post(target,input,{status:409})
+    const file='apps/'+id
+    const start={action:'start'}
+    await api(file,{auth:false,status:401})
+    const old=await api(file)
+    assert.equal(old.port,port)
+    await post(file+'/action',start,{auth:false,status:401})
+    await post(file+'/action',{...start,file:starter},{status:400})
+    await post(file+'/action',start,{status:409})
+    const updated={...input,id,revision:old.revision,starter,password}
+    await post(target,updated)
+    await post(target,{...updated,port:other},{status:409})
+    const saved=await api(file)
+    assert.equal(saved.starter,starter)
+    assert.ok(!('password' in saved))
+    const snapshot=await api('apps?quick=1')
+    assert.equal(snapshot.owner,true)
+    assert.ok(snapshot.apps.every(row=>row.port!==Number(env.NITRO_PORT)))
+    assert.equal(snapshot.scanError,false)
+    const row=snapshot.apps.find(row=>row.id===id)
+    assert.equal(row.running,false)
+    assert.equal(row.canStart,true)
+    assert.ok(!JSON.stringify(snapshot).includes('launch.mjs'))
+    assert.ok(!JSON.stringify(await api('apps?quick=1',{auth:false})).includes('launch.mjs'))
+    await assert.rejects(readFile(marker))
+    await post(file+'/action',{action:'restart'},{status:409})
+    assert.equal((await post(file+'/action',start,{remote:true})).ok,true)
+    try {
+      await post(file+'/action',start,{status:409})
+      for(let n=0;n<80;n++){
+        if (await readFile(marker,'utf8').catch(()=>'')) break
+        await delay(75)
+      }
+      assert.equal(await readFile(marker,'utf8'),'running')
+      const running=await api('apps?quick=1&refresh=true')
+      assert.equal(running.apps.find(row=>row.id===id)?.running,true)
+      await post(target,{action:'remove',id,revision:saved.revision})
+      await api(file,{status:404})
+      assert.equal(await (await fetch(url+'/')).text(),'ok')
+      assert.equal(await readFile(marker,'utf8'),'running')
+    } finally { await fetch(url+stopPath).catch(()=>null) }
+  })
+
+  await t.test('Workspace and the reader time a resumed download without crediting old chapters', async () => {
+    const now = Date.now(), id='timer'
+    await db.novel.create({data:{ id, slug:id, sourceSite:'alpha', sourceNovelId:id,
+      sourceUrl:'https://alpha.example/timer', indexUrl:'https://alpha.example/timer', titleOriginal:id }})
+    for (const [i,age] of [500000,8000,4500,1000].entries()) {
+      await db.chapter.create({data:{ novelId:id, sourceChapterId:'t'+i, sourceUrl:'https://alpha.example/t'+i,
+        position:i+1, titleOriginal:'part', scrapeStatus:'COMPLETED', scrapedAt:new Date(now-age) }})
+    }
+    await db.scrapeJob.create({data:{id,type:'SCRAPE_CHAPTERS',novelId:id,status:'RUNNING',total:100,
+      progress:4,attempts:2,startedAt:new Date(now-11000)}})
+    const reader = await api('jobs/active?estimates=1')
+    const list = await api('jobs?category=novel')
+    for (const view of [reader,list]) {
+      assert.equal(view.estimate.timed,1)
+      const job=view.items.find(item=>item.id===id)
+      assert.equal(job.estimate.basis,'live')
+      assert.equal(job.estimate.unitMs,3500)
+      assert.equal(view.estimate.finishAt,job.estimate.finishAt)
+      assert.equal(job.estimate.finishAt,now-1000 + 96*3500)
+    }
+    assert.ok(!('estimate' in await api('jobs/active')))
+    await db.scrapeJob.delete({where:{id}})
+    await db.chapter.deleteMany({where:{novelId:id}})
+    await db.novel.delete({where:{id}})
+  })
+
   await t.test('Resume all includes hidden rows, keeps disabled, canceled and active jobs intact, and preserves partial work', async () => {
     for (const id of ['alpha','disabled']) {
       await db.novel.create({data:{ id, slug:id, sourceSite:id, sourceNovelId:id, sourceUrl:'https://'+id+'.example',
@@ -296,6 +394,40 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
     assert.equal((await api('jobs?category=novel&limit=25')).counts.image,0)
   })
 
+  await t.test('the host reports a source 429 and the following local cooldown separately', async () => {
+    const request = {source:'alpha',method:'chapter',params:{testLimit:true}}
+    const first = await post('internal/source',request,{status:429})
+    assert.equal(first.data.origin,'source')
+    assert.equal(first.data.code,'RATE_LIMITED')
+    assert.ok(first.data.retryAt > Date.now()+160000)
+    assert.equal(JSON.stringify(first).includes('PRIVATE'),false)
+    const held = await post('internal/source',request,{status:429})
+    assert.equal(held.data.origin,'cooldown')
+    assert.equal(held.data.retryAt,first.data.retryAt)
+  })
+
+  await t.test('job logs are scoped, redacted and retained when the worker is resumed', async () => {
+    const error='HTTP 403 at https://example.invalid?token=PRIVATE Bearer PRIVATE\nAuthorization: PRIVATE'
+    await db.scrapeJob.create({data:{id:'log',type:'SCRAPE_CHAPTERS',novelId:'alpha',status:'PARTIAL',total:1,
+      progress:0,payload:JSON.stringify({chapterIds:['ch-2'],private:'PRIVATE'}),error,attempts:2,startedAt:new Date()}})
+    await db.chapter.update({where:{id:'ch-2'},data:{scrapeStatus:'FAILED',scrapeError:error}})
+    await db.chapter.update({where:{id:'ch-3'},data:{scrapeStatus:'FAILED',scrapeError:'unrelated'}})
+    const log = await api('jobs/log/logs')
+    assert.equal(log.current.number,2)
+    assert.match(log.current.message,/HTTP 403/)
+    assert.equal(log.source,'alpha')
+    assert.equal(log.items.length,1)
+    assert.equal(log.items[0].label,'Chapter 2')
+    assert.doesNotMatch(JSON.stringify(log),/PRIVATE|payload|unrelated|example.invalid/)
+    await api('jobs/missing/logs',{status:404})
+    assert.equal((await post('jobs/log/resume')).resumed,1)
+    assert.deepEqual((await api('jobs/log/logs')).previous,[log.current])
+    await db.scrapeJob.delete({where:{id:'log'}})
+    await api('jobs/log/logs',{status:404})
+    await db.chapter.update({where:{id:'ch-2'},data:{scrapeStatus:'PENDING',scrapeError:null}})
+    await db.chapter.update({where:{id:'ch-3'},data:{scrapeStatus:'COMPLETED',scrapeError:null}})
+  })
+
   await t.test('whole-book retries include new chapters and ignore explicitly removed ones', async () => {
     await db.chapter.create({data:{novelId:'alpha',position:4,sourceChapterId:'removed',sourceUrl:'https://alpha.example/removed',
       titleOriginal:'Removed',scrapeStatus:'NOT_DOWNLOADED'}})
@@ -336,5 +468,88 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
     assert.deepEqual(await post('sources/beta/resume'),{resumed:0,skipped:0})
     assert.deepEqual(await check(),['PENDING','PENDING','RUNNING','COMPLETED','FAILED','PENDING'])
     assert.equal((await api('sources/beta/browser')).status,'CLOSED')
+  })
+
+  await t.test('Cancel failed uses the chosen tab and the confirmed snapshot, including hidden rows', async () => {
+    const list = () => api('jobs?category=translation&limit=25')
+    const cancel = (body, options) => post('jobs/cancel',body,options)
+    const failed = data => ({category:'translation',group:'failed',key:data.cancelGroups.failed.key})
+    const base = {type:'TRANSLATE_CHAPTER',novelId:'alpha',status:'FAILED',total:1,attempts:1,error:'test error'}
+    await db.scrapeJob.createMany({data:[
+      ...Array.from({length:157},(_,i)=>({...base,id:'failed-'+i,payload:i===0?'ch-1':i===1?'ch-2':i===2?'ch-3':'expired-'+i})),
+      {...base,id:'newer',payload:'ch-1',status:'RUNNING'},
+      {...base,id:'partial',status:'PARTIAL'},
+      {...base,id:'old-torrent',type:'DOWNLOAD_TORRENT'},
+      {...base,id:'old-translation',status:'COMPLETED'}
+    ]})
+    await db.translation.createMany({data:[
+      {chapterId:'ch-1',status:'TRANSLATING'},
+      {chapterId:'ch-2',status:'FAILED',error:'test error'},
+      {chapterId:'ch-3',status:'TRANSLATED',outputPath:'saved.md'}
+    ]})
+    const initial=await list()
+    assert.equal(initial.hasMore,true)
+    assert.equal(initial.cancelGroups.failed.count,157)
+    assert.equal(initial.items.find(j=>j.id==='old-translation').cancelKey,null)
+    await cancel({}, {status:400})
+    await cancel({...failed(initial),id:'failed-1'}, {status:400})
+    await cancel({...failed(initial),group:'all'}, {status:400})
+    await cancel({...failed(initial),category:'torrent'}, {status:409})
+    await cancel(failed(initial),{origin:'https://elsewhere.example',status:403})
+    const initialKey=failed(initial)
+    await db.scrapeJob.update({where:{id:'failed-156'},data:{attempts:2}})
+    await cancel(initialKey,{status:409})
+    assert.equal((await list()).cancelGroups.failed.count,157)
+    const snapshot=await list()
+    const results = await cancel(failed(snapshot))
+    assert.deepEqual(results,{canceled:157,cancellationRequested:0,paused:0})
+    await cancel(failed(snapshot),{status:409})
+    const after=await list()
+    assert.equal(after.counts.translation,snapshot.counts.translation-157)
+    assert.equal(after.attention,snapshot.attention-157)
+    assert.equal(after.history.total,snapshot.history.total+157)
+    assert.equal(after.items.filter(j=>j.status==='CANCELED').length,5)
+    assert.equal(await db.scrapeJob.count({where:{id:{startsWith:'failed-'},status:'CANCELED',completedAt:{not:null}}}),157)
+    for (const [id,status] of [['newer','RUNNING'],['old-translation','COMPLETED'],['partial','PARTIAL'],['old-torrent','FAILED']]) {
+      assert.equal((await db.scrapeJob.findUniqueOrThrow({where:{id}})).status,status)
+    }
+    const states=await db.translation.findMany({orderBy:{chapterId:'asc'}})
+    assert.deepEqual(states.map(t=>t.status),['TRANSLATING','NOT_STARTED','TRANSLATED'])
+    assert.equal(states.at(-1).outputPath,'saved.md')
+    await post('jobs/failed-10/resume',undefined,{status:409})
+    const partial=after.items.find(j=>j.id==='partial')
+    const request={id:'partial',category:'translation',key:partial.cancelKey}
+    await cancel({...request,category:'manga'},{status:409})
+    assert.equal((await cancel(request)).canceled,1)
+    const running=after.items.find(j=>j.id==='newer')
+    await db.scrapeJob.update({where:{id:running.id},data:{progress:1}})
+    assert.equal((await cancel({id:running.id,category:'translation',key:running.cancelKey})).cancellationRequested,1)
+    const stopping=(await list()).items.find(j=>j.id==='newer')
+    assert.equal(stopping.status,'CANCEL_REQUESTED')
+    assert.equal(stopping.cancelKey,null)
+  })
+
+  await t.test('stopping a scan pauses only its dependents and a changed queue needs new confirmation', async () => {
+    const list = () => api('jobs?category=translation')
+    await db.encyclopediaScan.create({data:{chapterId:'ch-2',sourceHash:'current',status:'FAILED'}})
+    await db.scrapeJob.createMany({data:[
+      {id:'scan',type:'EXTRACT_ENTITIES',payload:'ch-2',novelId:'alpha',status:'FAILED'},
+      {id:'dependent',type:'TRANSLATE_CHAPTER',payload:'ch-2',novelId:'alpha',status:'PENDING'}
+    ]})
+    const before=await list()
+    const cancelQueued={category:'translation',group:'queued',key:before.cancelGroups.queued.key}
+    const scan=before.items.find(j=>j.id==='scan')
+    assert.equal(before.cancelGroups.failed.hasScan,true)
+    const request={category:'translation',id:scan.id,key:scan.cancelKey}
+    assert.equal((await post('jobs/cancel',request)).paused,1)
+    assert.equal((await db.encyclopediaScan.findUnique({where:{chapterId:'ch-2'}})).status,'CANCELED')
+    assert.equal((await db.scrapeJob.findUnique({where:{id:'dependent'}})).status,'PAUSED')
+    await post('jobs/cancel',cancelQueued,{status:409})
+    const current=await list()
+    assert.equal(current.cancelGroups.queued.count,before.cancelGroups.queued.count-1)
+    const result=await post('jobs/cancel',{...cancelQueued,key:current.cancelGroups.queued.key})
+    assert.equal(result.canceled,current.cancelGroups.queued.count)
+    assert.equal((await list()).cancelGroups.queued.count,0)
+    assert.equal((await db.scrapeJob.findUnique({where:{id:'dependent'}})).status,'PAUSED')
   })
 })

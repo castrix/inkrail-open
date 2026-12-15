@@ -39,6 +39,7 @@ const privateTabs = usePrivateLibraryTabs()
       </div>
     </section>
 
+    <CloudSettings />
     <BrowserSessions />
   </div>
 </template>

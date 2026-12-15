@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { titleLinks } from '~/shared/utils/title-search'
-const { data: features } = await useLazyFetch('/api/features')
+const { data: features, pending: loadingFeatures } = await useLazyFetch('/api/features')
 const props = defineProps<{ slug: string; fromSource?: boolean }>()
 const libraryCache = useState('library-pages-v2', () => ({}))
 const base = `/api/novels/${encodeURIComponent(String(props.slug))}`
@@ -89,7 +89,7 @@ let directoryVersion = 0
 let mounted = false, polling = false, referenceVersion = '', directoryAttempts = 0
 const directoryChecking = ref(false), directoryError = ref('')
 async function refreshReference() {
-  const [status] = await Promise.all([$fetch<{ version: string }>(`${base}/reference-status`), referenceRequest.execute()])
+  const [status] = await Promise.all([$fetch<{version: string}>(`${base}/reference-status`), referenceRequest.execute()])
   if (!referenceError.value) referenceVersion = status.version
 }
 async function refresh() {
@@ -446,6 +446,7 @@ function statusClass(status: string) {
           <ActionIcon name="browse" /> Source
         </NuxtLink>
         <DailySyncAction :key="novel.id" :novel-id="novel.id" media="NOVEL" :schedule="novel.syncSchedule"
+          :book-title="display.titleOriginal" :translation="features?.translation === true" :disabled="loadingFeatures"
           @notice="notice = $event" @scheduled="refreshOverview()" />
       </template>
       <template v-if="links.chips.length" #tags><TitleSearchLinks :links="links.chips" chips /></template>

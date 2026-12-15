@@ -6,7 +6,9 @@ import { prepareEntityMatcher, type ReaderEntity } from '~/shared/utils/encyclop
 const route = useRoute()
 const chapterId = computed(() => String(route.params.chapter))
 const { data: features } = await useLazyFetch('/api/features')
-const { data: delivery } = await useLazyFetch('/api/downloads/baidu')
+// Resolve delivery before SSR decides whether it can include local text.
+// On a direct open this avoids an empty document and a second phone round trip.
+const { data: delivery } = await useLazyFetch('/api/settings/cloud', { key: 'cloud-settings' })
 const { data, error, refresh } = await useLazyFetch(() => `/api/chapters/${chapterId.value}`, {
   query: { reader: 1 },
   deep: false,
@@ -14,15 +16,21 @@ const { data, error, refresh } = await useLazyFetch(() => `/api/chapters/${chapt
   async transform(chapter) {
     if (import.meta.client && (chapter.sourceUrl || chapter.translationUrl)) {
       const load = async (url: string) => {
-        const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' })
-        if (!response.ok) throw new Error('Baidu could not deliver the chapter text')
+        const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12000) })
+        if (!response.ok) throw new Error('Could not download chapter text')
         return markdownParagraphs(await response.text())
       }
-      const [source, translation] = await Promise.all([
-        chapter.sourceUrl ? load(chapter.sourceUrl) : chapter.source,
-        chapter.translationUrl ? load(chapter.translationUrl) : chapter.translation
-      ])
-      return { ...chapter, source, translation }
+      try {
+        const [source, translation] = await Promise.all([
+          chapter.sourceUrl ? load(chapter.sourceUrl) : chapter.source,
+          chapter.translationUrl ? load(chapter.translationUrl) : chapter.translation
+        ])
+        return { ...chapter, source, translation, sourceUrl: null, translationUrl: null }
+      } catch (cause) {
+        if (chapter.provider !== 'r2' && delivery.value?.mount?.mode !== 'stream') throw cause
+        // Try the local file or have the host relay a cloud-only chapter.
+        return $fetch<typeof chapter>('/api/chapters/' + chapter.chapter.id, { query: { reader: 1, local: 1 } })
+      }
     }
     return chapter
   }
@@ -386,7 +394,7 @@ const translationWarning = computed(() => data.value?.chapter.translations
       </div>
     </header>
 
-    <main class="mx-auto px-5 pb-28 pt-12" :style="{ maxWidth: `${mode === 'parallel' ? Math.min(contentWidth * 1.7, 1200) : contentWidth}px` }">
+    <article class="mx-auto px-5 pb-28 pt-12" :style="{ maxWidth: `${mode === 'parallel' ? Math.min(contentWidth * 1.7, 1200) : contentWidth}px` }">
       <div class="mb-12 text-center">
         <p class="mb-3 text-xs uppercase tracking-[.2em] opacity-75">{{ data.chapter.novel.titleTranslated || data.chapter.novel.titleOriginal }}</p>
         <h1 class="font-serif text-3xl font-semibold leading-tight md:text-4xl">{{ mode === 'source' ? data.source.title : data.translation.title || data.source.title }}</h1>
@@ -431,7 +439,7 @@ const translationWarning = computed(() => data.value?.chapter.translations
         <button v-if="data.translationStatus === 'TRANSLATED'" class="text-xs opacity-75 hover:opacity-100" @click="approve">Mark approved</button>
         <NuxtLink v-if="data.next" :to="`/novels/${data.chapter.novel.slug}/chapters/${data.next.id}`" class="btn border-current/10 bg-transparent">Next <ActionIcon name="next" /></NuxtLink>
       </div>
-    </main>
+    </article>
 
     <p v-if="restoreNotice" class="fixed bottom-20 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-current/10 bg-inherit px-4 py-2 text-center text-xs shadow-xl backdrop-blur-xl">{{ restoreNotice }}</p>
 
@@ -479,7 +487,7 @@ const translationWarning = computed(() => data.value?.chapter.translations
 .reading-line { position:fixed; inset:0 0 auto; height:3px; z-index:51; pointer-events:none; background:#eb916f; transform-origin:left; }
 .chapter-page > header > div { padding-block:.5rem; gap:.5rem; }
 .chapter-page > header button[aria-pressed=true] { background:var(--accent); color:var(--ink); opacity:1; }
-.chapter-page main { padding-inline:max(20px,env(safe-area-inset-left)) max(20px,env(safe-area-inset-right)); overflow-wrap:anywhere; }
+.chapter-page article { padding-inline:max(20px,env(safe-area-inset-left)) max(20px,env(safe-area-inset-right)); overflow-wrap:anywhere; }
 .chapter-page article { text-rendering:optimizeLegibility; }
 .chapter-navigation { flex-wrap:wrap; gap:8px; }
 @media(max-width:639px) {
@@ -488,12 +496,12 @@ const translationWarning = computed(() => data.value?.chapter.translations
   .chapter-page > header .btn { min-width:44px; padding:0; border:none; }
   .chapter-page .mode-picker { width:min(36vw,130px); background-color:transparent; color:inherit; text-align:right; text-overflow:ellipsis; border:0; }
   .chapter-page .mode-picker option { color:var(--text); background:var(--panel); }
-  .chapter-page main { padding-top:18px; padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
-  .chapter-page main > div:first-child { margin-bottom:16px; }
+  .chapter-page article { padding-top:18px; padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
+  .chapter-page article > div:first-child { margin-bottom:16px; }
   .chapter-page h1 { font-size:1.36rem; line-height:1.23; text-wrap:balance; }
   .chapter-page select { font-size:16px; }
-  .chapter-page main > div:first-child > p { margin-block:5px; }
-  .chapter-page main > div:first-child > div { margin-top:4px; }
+  .chapter-page article > div:first-child > p { margin-block:5px; }
+  .chapter-page article > div:first-child > div { margin-top:4px; }
   .chapter-page .reader-dock { border-radius:14px; }
   .chapter-navigation > button { order:3; width:100%; }
 }

@@ -9,12 +9,19 @@ describe('handbook',()=>{
       return [guidePath(g.slug),renderGuide(text).html]
     }))
     expect(pages.size).toBe(guides.length)
+    expect(pages.get('/docs/hosting')).toContain('href="/watch/cloud-setup.mp4"')
+    expect(pages.get('/docs/hosting')).toContain('href="/watch/baidu-setup.mp4"')
     const screenshots = new Set()
     for (const [path,html] of pages){
       expect(html).toMatch(/^<h1 /)
       expect(html).not.toContain('&lt;img')
       for (const [,target] of html.matchAll(/<a href="([^"]+)"/g)) {
         if (/^https?:/.test(target)) continue
+        if (target === '/watch/cloud-setup.mp4' || target === '/watch/baidu-setup.mp4') {
+          expect(existsSync('public/docs-media/' + target.split('/').pop())).toBe(true)
+          expect(existsSync('server/routes' + target + '.ts')).toBe(true)
+          continue
+        }
         const [url,id] = target.split('#')
         expect(pages.has(url || path),path+' -> '+target).toBe(true)
         if (id) expect(pages.get(url || path)).toContain('id="'+id+'"')

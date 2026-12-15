@@ -47,14 +47,28 @@ async function setup(page) {
     const reply = (json, status = 200) => res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(json))
     state.requests.push(url)
     if (p.includes('/cover') || p.includes('/stream/')) return res.writeHead(200,{'Content-Type':'image/webp'}).end(cover)
-    if (p.endsWith('/download-counts')) return state.unavailable ? reply({},503) : reply({novel:{chapters:{total:2,completed:state.ready?2:1}}})
+    if (p === '/api/library/epub-exports' && req.method === 'POST') {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      state.exportRequest = JSON.parse(body)
+      if (state.unavailable) return reply({},503)
+      return reply([{slug:novel.slug,total:2,done:state.ready?2:1,bytes:128*1024,
+        phase:state.packing?'building':state.ready?'ready':'incomplete'}])
+    }
+    if (p === '/api/novels/night-train/epub') {
+      if (state.failTransfer) return reply({},503)
+      res.writeHead(200,{'Content-Type':'application/epub+zip','Content-Length':128*1024})
+      res.write(Buffer.alloc(64*1024,1))
+      setTimeout(() => res.end(Buffer.alloc(64*1024,2)), 800)
+      return
+    }
     if (p === '/api/schedules' && req.method === 'POST') {
       if (state.rejectSync) return reply({statusMessage:'Sync unavailable'},400)
       let body = ''
       req.on('data', chunk => { body += chunk })
       return req.on('end', () => {
-        const { novelId,timezone } = JSON.parse(body)
-        state.schedules[novelId] = {id:novelId,enabled:true,timezone,nextRunAt:'2027-01-05T06:00:00Z'}
+        const { novelId,timezone,localTime,translateAfterDownload } = JSON.parse(body)
+        state.schedules[novelId] = {id:novelId,enabled:true,timezone,localTime,translateAfterDownload,nextRunAt:'2027-01-05T06:00:00Z'}
         reply(state.schedules[novelId])
       })
     }
@@ -197,13 +211,17 @@ for (const engine of [webkit, chromium]) {
     } finally { await browser.close() }
   })
 
-  test(engine.name() + ' saves only a reference on HTTP until an EPUB is requested', async () => {
+  test(engine.name() + ' starts the EPUB on Save offline, tracks building and transfer, and recovers on retry', async () => {
     const browser = await engine.launch()
     try {
       const page = await browser.newPage({viewport:{width:402,height:874},isMobile:true,hasTouch:true,serviceWorkers:'block'})
       const state = await setup(page)
       await go(page,'/novels/night-train')
+      const started = page.waitForResponse(r => r.url().endsWith('/api/library/epub-exports'))
       await page.getByRole('button',{name:'Save offline'}).tap()
+      await started
+      assert.deepEqual(state.exportRequest.slugs, [novel.slug])
+      assert.ok(!state.requests.some(u => /\/(epub|offline)$/.test(u.pathname)))
       await page.getByRole('link',{name:'Open EPUB exports'}).tap()
       await page.getByRole('heading',{name:'EPUB exports',exact:true}).waitFor()
       const incomplete = page.getByRole('link',{name:'Finish downloading The Last Train Home'})
@@ -211,14 +229,40 @@ for (const engine of [webkit, chromium]) {
       assert.equal(await page.locator('.export-row').count(),1)
       state.unavailable = true
       await page.reload()
-      const retry = page.getByRole('link',{name:'Check chapters again for The Last Train Home'})
+      const retry = page.getByRole('link',{name:'Retry export for The Last Train Home'})
       await retry.waitFor()
       state.unavailable = false
-      state.ready = true
+      state.packing = true
       await retry.tap()
-      const ready = page.getByRole('link',{name:'Export EPUB for The Last Train Home'})
+      const building = page.getByRole('progressbar',{name:'Building EPUB The Last Train Home'})
+      assert.equal(await building.getAttribute('aria-valuenow'),'50')
+      assert.equal(state.exportRequest.retry, true)
+      await page.reload()
+      await building.waitFor()
+      assert.equal(await page.locator('.export-action[href]').count(),0)
+      state.packing = false
+      state.ready = true
+      const ready = page.getByRole('link',{name:'Download EPUB for The Last Train Home'})
       assert.equal(await ready.getAttribute('href'),'/api/novels/night-train/epub')
       assert.ok(!state.requests.some(u => /\/(epub|offline)$/.test(u.pathname)))
+      state.failTransfer = true
+      await ready.tap()
+      await page.getByText('Download interrupted.').waitFor()
+      state.failTransfer = false
+      await retry.tap()
+      const file = page.waitForEvent('download')
+      await ready.tap()
+      const receiving = page.getByRole('progressbar',{name:'Downloading The Last Train Home'})
+      await receiving.waitFor()
+      await page.locator('.export-meter[aria-valuenow="50"]').waitFor()
+      const download = await file
+      assert.equal(download.suggestedFilename(),'night-train.epub')
+      assert.deepEqual(readFileSync(await download.path()), Buffer.concat([Buffer.alloc(64*1024,1),Buffer.alloc(64*1024,2)]))
+      const fallback = page.getByRole('link',{name:'Save EPUB for The Last Train Home'})
+      const savedAgain = page.waitForEvent('download')
+      await fallback.tap()
+      assert.deepEqual(readFileSync(await (await savedAgain).path()), readFileSync(await download.path()))
+      assert.equal(state.requests.filter(u => u.pathname.endsWith('/epub')).length,2)
       await page.getByRole('button',{name:'Remove The Last Train Home from exports'}).tap()
       await page.getByRole('button',{name:'Remove from list'}).tap()
       await page.getByRole('heading',{name:'Add a novel to export'}).waitFor()
@@ -287,13 +331,27 @@ for (const engine of [webkit, chromium]) {
       const saved = page.getByRole('link',{name:'Daily sync scheduled'})
       await go(page,'/novels/night-train')
       const before = await sync.boundingBox()
-      state.rejectSync = true
+      const mode = page.getByRole('combobox',{name:'New chapters'})
+      const submit = page.getByRole('button',{name:'Schedule',exact:true})
       await sync.tap()
+      assert.equal(await mode.inputValue(),'translate')
+      await mode.selectOption('download')
+      await page.getByRole('button',{name:'Cancel',exact:true}).tap()
+      assert.deepEqual(state.schedules,{})
+      await sync.tap()
+      assert.equal(await mode.inputValue(),'translate')
+      await mode.selectOption('download')
+      await page.getByLabel('Daily time').fill('08:35')
+      state.rejectSync = true
+      await submit.tap()
       await page.getByText('Sync unavailable').waitFor()
       assert.deepEqual(await page.evaluate(() => window.shots),[])
+      assert.equal(await mode.inputValue(),'download')
       state.rejectSync = false
-      await sync.tap({position:{x:15,y:17}})
+      await submit.tap({position:{x:15,y:17}})
       await expectShot(page,'more',1)
+      assert.equal(state.schedules.novel.translateAfterDownload,false)
+      assert.equal(state.schedules.novel.localTime,'08:35')
       assert.equal(await saved.getAttribute('href'),'/schedules/novels#sync-novel')
       assert.deepEqual(await saved.boundingBox(),before)
       await go(page,'/manga/platform')

@@ -44,9 +44,9 @@ async function prepareReader() {
     const registration = await navigator.serviceWorker.register('/archive-worker.js')
     if (!registration.active) await navigator.serviceWorker.ready
   }
-  const shell = await caches.open('inkrail-offline-shell-v3')
+  const shell = await caches.open('inkrail-offline-shell-v4')
   // A browser can evict just the reader. Refill its cache even if the worker hasn't changed.
-  const assets = ['/offline.html', '/offline-books.js', '/offline.css']
+  const assets = ['/offline.html', '/offline-books.js', '/offline-exports.js', '/offline.css']
   if (!(await Promise.all(assets.map(url => shell.match(url)))).every(Boolean)) {
     await shell.addAll(assets.map(url => new Request(url, { cache: 'reload' })))
   }
@@ -101,8 +101,59 @@ export function prefersExport() {
 export function inExportList(slug) {
   return localStorage.getItem(exportPrefix + slug) !== null
 }
+// Save the list synchronously so navigating away immediately is safe. The
+// small keepalive POST can finish after navigation. Reopening the shelf also
+// starts work for older entries and recovers from a lost request.
 export function addExport({id, slug, title}) {
   localStorage.setItem(exportPrefix + slug, JSON.stringify({id,slug,title,added:Date.now()}))
+  return ensureEpubs([slug], {retry:true, keepalive:true}).then(rows => rows[0]).catch(() => null)
+}
+
+export async function ensureEpubs(slugs, {retry = false, keepalive = false, signal} = {}) {
+  if (typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function') {
+    const timeout = AbortSignal.timeout(15000)
+    signal = signal ? AbortSignal.any([signal, timeout]) : timeout
+  }
+  const response = await fetch('/api/library/epub-exports', {
+    method:'POST', cache:'no-store', keepalive, signal,
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify({slugs, retry})
+  })
+  if (!response.ok) throw Error(response.status === 401 ? 'Sign in to Inkrail.' : 'Couldn’t check export.')
+  return response.json()
+}
+
+// Track bytes received by this device, separately from server-side packing.
+// Keep a real download link on the row for browsers that require a user tap.
+export function receiveEpub(url, signal, onProgress) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    request.open('GET', url)
+    request.responseType = 'blob'
+    const cancel = () => request.abort()
+    signal.addEventListener('abort', cancel, {once:true})
+    // A slow mobile connection can take several minutes. Only time out when
+    // the transfer stops making progress, regardless of the book size.
+    let stalled = setTimeout(cancel, 45000)
+    request.onloadend = () => {
+      clearTimeout(stalled)
+      signal.removeEventListener('abort', cancel)
+    }
+    request.onprogress = event => {
+      clearTimeout(stalled)
+      stalled = setTimeout(cancel, 45000)
+      onProgress(event.loaded, event.lengthComputable ? event.total : 0)
+    }
+    request.onerror = request.onabort = () => reject(Error('Download interrupted.'))
+    request.onload = () => {
+      const file = request.response
+      const size = Number(request.getResponseHeader('content-length'))
+      if (request.status !== 200 || file?.type?.split(';')[0] !== 'application/epub+zip' || !file.size || (size && size !== file.size))
+        return reject(Error('Download interrupted.'))
+      resolve(file)
+    }
+    request.send()
+  })
 }
 export function removeExport(slug) {
   localStorage.removeItem(exportPrefix + slug)
