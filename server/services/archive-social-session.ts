@@ -44,7 +44,9 @@ function command(executable: string, args: string[], cwd: string, input?: Buffer
     let size = 0
     const chunks: Buffer[] = []
     const failSafe = () => fail(new Error('Could not complete the local session operation'))
-    const timer = setTimeout(() => { child.kill(); failSafe() }, 12_000)
+    // Cold Windows hosts may spend several seconds loading the security
+    // assemblies and the current user profile before DPAPI is ready.
+    const timer = setTimeout(() => { child.kill(); failSafe() }, 45_000)
     child.once('error', () => { clearTimeout(timer); failSafe() })
     child.stdout.on('data', (chunk: Buffer) => { size += chunk.length; if(size > max) { child.kill(); failSafe() } else chunks.push(chunk) })
     child.stdin.on('error', failSafe)
@@ -54,8 +56,9 @@ function command(executable: string, args: string[], cwd: string, input?: Buffer
 }
 function powershell(script: string, input?: Buffer, max?: number, extra: Record<string,string> = {}) {
   if (process.platform !== 'win32' || !process.env.SystemRoot) throw new Error('This session feature requires Windows')
-  return command(resolve(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),
-    ['-NoLogo','-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script], process.cwd(), input, max, {...baseEnv(),...extra})
+  const home = resolve(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0')
+  return command(resolve(home, 'powershell.exe'),
+    ['-NoLogo','-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';"+script], process.cwd(), input, max, {...baseEnv(), PSModulePath: resolve(home, 'Modules'), ...extra})
 }
 async function seal(site: ArchiveSocialSignIn, action: 'Protect' | 'Unprotect', bytes: Buffer) {
   const script = "Add-Type -AssemblyName System.Security;" +

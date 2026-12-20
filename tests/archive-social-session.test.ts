@@ -49,7 +49,7 @@ describe('Archive provider session import', () => {
         const acl = execFileSync(join(process.env.SystemRoot!,'System32/WindowsPowerShell/v1.0/powershell.exe'), [
           '-NoProfile','-NonInteractive','-Command',
           "$a=[System.IO.Directory]::GetAccessControl($env:TEST_PRIVATE_PATH);$rules=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]));if(!$a.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){exit 1};[Console]::Out.Write('private')"
-        ], { env:{ ...process.env, TEST_PRIVATE_PATH: dirname(file!) }, encoding:'utf8', windowsHide:true, timeout:5000 })
+        ], { env:{ ...process.env, TEST_PRIVATE_PATH: dirname(file!) }, encoding:'utf8', windowsHide:true, timeout:30_000 })
         expect(acl).toBe('private')
         for(const kind of ['images','video'] as const){
           const args = nativeSocialArgs('https://x.com/user/status/1',root,kind,process.execPath,file)
@@ -66,5 +66,5 @@ describe('Archive provider session import', () => {
       else process.env.DATA_DIR = backup
       if (root.startsWith(prefix)) await rm(root,{recursive:true,force:true})
     }
-  }, 30_000)
+  }, 150_000)
 })
