@@ -1,6 +1,6 @@
 # Get started with Inkrail
 
-Inkrail Open keeps your manga, novels and reading progress on your own computer. The same library is available from the browser on your phone when it can reach that computer.
+Inkrail Open is a self-hosted, Tachiyomi-style media server. Read manga and web novels, browse forum threads and watch [Reels](browse.md#explore-reels) with compatible sources. Your computer stores the library and reading progress. Open it in a browser on your phone or desktop.
 
 ## Start Inkrail
 
@@ -39,4 +39,13 @@ The screenshots throughout these guides use fictional titles, original covers an
 - [Settings and Apps](hosting.md) explains source sessions, host apps and storage.
 - [Import archives](archives.md) covers ZIP, CBZ, videos and other files.
 
-For development, see [Write a source](extensions.md), [How sources run](architecture.md) and [Prepare a release](release.md).
+## For developers
+
+The [Source SDK](extensions.md) walks through a [working example](extensions.md#build-a-sample-novel) and explains which methods each type of extension can use.
+
+- [Novels](extensions.md#novel-chapters) supply chapter directories and text.
+- [Manga and galleries](extensions.md#manga-and-galleries) supply images and optional chapter lists.
+- [Forums](extensions.md#forum-threads) supply watched threads, posts and media.
+- [Reels](extensions.md#reels-player) supply feeds, posters and MP4 playback.
+
+See [how sources run](architecture.md) for the host architecture, [publishing a repository](extensions.md#publish-a-repository) for signed source packages and [preparing a release](release.md) for Inkrail itself.

@@ -31,13 +31,20 @@ try {
   assert(ready, 'App startup')
   assert.equal((await fetch(base + '/api/extensions')).status, 401)
   await request('/api/auth/login', { password })
-  assert.equal((await request('/api/sources')).length, 0); report.push('empty source registry and authenticated management')
-  const extensionPage = await fetch(base + '/extensions', { headers: { cookie } }); assert.equal(extensionPage.status, 200); assert((await extensionPage.text()).includes('Add repository'))
+  const installedSources = async () => (await request('/api/sources')).filter(source => !source.builtIn).map(source => source.id).sort()
+  assert.deepEqual(await installedSources(), [])
+  report.push('empty extension registry and authenticated management')
+  const extensionPage = await fetch(base + '/extensions', { headers: { cookie } })
+  assert.equal(extensionPage.status, 200)
+  assert((await extensionPage.text()).includes('href="/repositories"'))
   await action('addRepository', { url: process.env.TEST_REPOSITORY_URL, fingerprint: process.env.TEST_REPOSITORY_FINGERPRINT })
   const state = await request('/api/extensions')
-  for (const release of state.repositories[0].packages) await action('install', { fingerprint: process.env.TEST_REPOSITORY_FINGERPRINT, source: release.manifest.id })
-  report.push('all six signed packages install and complete a process handshake')
-  assert.equal((await request('/api/sources')).length, 6)
+  const packages = state.repositories[0].packages.map(release => release.manifest.id).sort()
+  const examples = ['example-novel', 'example-manga']
+  for (const id of examples) assert(packages.includes(id), 'Test catalog must include ' + id)
+  for (const source of packages) await action('install', { fingerprint: process.env.TEST_REPOSITORY_FINGERPRINT, source })
+  assert.deepEqual(await installedSources(), packages)
+  report.push(`All ${packages.length} signed packages install and complete a process handshake`)
   if (process.env.TEST_BROWSER) {
     const { chromium } = await import('playwright')
     browser = await chromium.launch({ channel: process.env.TEST_BROWSER, headless: true })
@@ -51,7 +58,7 @@ try {
     await browserPage.screenshot({ path: resolve(root, 'extensions-mobile.png'), fullPage: true })
     report.push('mobile browser login and Extensions layout without horizontal overflow')
   }
-  for (const source of ['example-novel', 'example-manga']) {
+  for (const source of examples) {
     const results = await request(`/api/sources/${source}/browse`); assert.equal(results.results.length, 1)
     const detail = await request(`/api/sources/${source}/books/sample`); assert(detail.titleOriginal)
     if (browserPage && source === 'example-manga') {

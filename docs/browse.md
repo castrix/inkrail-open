@@ -34,6 +34,8 @@ Open a source and use its supported filters, list or grid view. Some sources acc
 
 ## Explore reels
 
+The Reels player is built into Inkrail. Install a compatible source to supply the feed. Extension authors can use the [Reels SDK guide](extensions.md#reels-player) to connect their own catalog.
+
 Open a **Reels** source to browse the thumbnail grid. Pick a clip to start watching or tap **Reels** to resume the last position in that grid. Tap the grid icon to return. Swipe up or down to switch clips. Tap the video to hide or show the controls. Use the play button to pause and drag the timeline to seek.
 
 Tap **AUTO** in the side controls or press **R** to toggle **Auto Flip**. It starts off and this browser remembers your choice. With Auto Flip on, wide videos turn 90° when the screen is upright, both in and out of fullscreen. Vertical and square videos, captions and controls stay upright. Swipe up as usual for the next clip.

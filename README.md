@@ -1,21 +1,38 @@
-# Inkrail Open
+<p align="center">
+  <img src="public/icon.svg" width="144" height="144" alt="Inkrail’s anime girl mascot holding a fountain pen">
+</p>
 
-A self-hosted library for novels and manga. Organize books on your PC, browse sources from a phone and read in the browser. The host handles downloads, scheduled updates and optional translation.
+<h1 align="center">Inkrail Open</h1>
 
-[Download v2.0.0 for Windows x64](https://github.com/castrix/inkrail-open/releases/download/v2.0.0/InkrailOpen-v2.0.0-windows-x64.zip) · [Release notes](docs/releases/v2.0.0.md)
+<p align="center">
+  <strong>A self-hosted, Tachiyomi-style media server for manga, web novels, forums and Reels.</strong>
+</p>
 
-[Get started](docs/README.md) · [Windows setup](docs/launcher.md) · [Source catalog](https://github.com/castrix/inkrail-sources) · [Release guide](docs/release.md)
+<p align="center">
+  <a href="https://github.com/castrix/inkrail-open/releases/download/v2.0.0/InkrailOpen-v2.0.0-windows-x64.zip"><strong>Download v2.0.0 for Windows x64</strong></a><br>
+  <a href="docs/README.md">Get started</a> ·
+  <a href="https://github.com/castrix/inkrail-sources">Sources</a> ·
+  <a href="docs/extensions.md">Source SDK</a>
+</p>
 
-<img src="public/docs-media/shelves.webp" width="245" alt="Inkrail library grid"> <img src="public/docs-media/manga.webp" width="245" alt="Manga chapter list with instant and scheduled sync"> <img src="public/docs-media/reader.webp" width="245" alt="Novel reader">
+Host your library on your computer and open it from a browser on your phone or desktop. Search across installed sources, organize shelves and pick up where you left off. Inkrail can [download new chapters on a schedule](docs/workspace.md#schedule-a-title).
 
-The screenshots use fictional books and original demo artwork. A new installation starts with an empty library and no installed sources.
+- **Manga, webtoons and galleries** — Read page by page or scroll continuously. Use [Sync now](docs/reading.md#check-a-manga-for-updates) to pick up new chapters.
+- **Web novels** — Read [offline or as EPUB](docs/reading.md#offline-library-and-epub), turn on AI translation and look up [characters](docs/character-art.md) without spoilers beyond your last completed chapter.
+- **Forums and Reels** — Save attachments from forum posts. Swipe through [short videos](docs/browse.md#explore-reels), bookmark clips by creator and download favorites.
+- **Archives, images, video and audio** — Open ZIP and CBZ collections, play individual files and import supported social posts with [Archive Collection](docs/archives.md#supported-formats).
 
-## New in v2.0.0
+<p align="center">
+  <img src="public/docs-media/shelves.webp" width="31%" alt="Library shelves with manga and novels">
+  <img src="public/docs-media/manga.webp" width="31%" alt="Manga chapter list with instant and scheduled sync">
+  <img src="public/docs-media/reader.webp" width="31%" alt="Novel reader with translation controls">
+</p>
 
-- Search a [novel’s dictionary](docs/character-art.md) for aliases, portraits and references up to the last chapter you finished.
-- Choose translation languages and set the order of [AI providers](docs/workspace.md#ai-agent-settings) for text and character illustrations.
-- Open [HTTPS by IP](docs/hosting.md#https-by-ip) on your tailnet and [verify a source](docs/hosting.md#browser-sessions) from a phone.
-- Browse [Reels](docs/browse.md#explore-reels) and save forum media with compatible extensions. [Archive Collection](docs/archives.md) now imports supported social posts directly.
+The screenshots use fictional books and original demo artwork. A new installation starts with an empty library. [Install a source](#add-a-source) for the catalogs you want. Forum and Reels views appear with compatible extensions.
+
+## Version 2.0
+
+See the [release notes](docs/releases/v2.0.0.md) for changes to [AI providers](docs/workspace.md#ai-agent-settings), [HTTPS by IP](docs/hosting.md#https-by-ip), [source verification from a phone](docs/hosting.md#browser-sessions) and cloud storage.
 
 **Upgrading from v1?** Follow the [upgrade steps](docs/launcher.md#update-an-installation) before opening your library. Deleting downloads in Inkrail now schedules matching R2 copies for deletion after three days. Open [Cloud Bin](docs/hosting.md#cloud-bin) to keep a copy before its deadline.
 
@@ -25,7 +42,7 @@ Save your books to a private Cloudflare R2 bucket or Baidu Netdisk. On a new hos
 
 ## Run Inkrail
 
-**Windows** · Extract the full release ZIP into a writable directory. Double-click **InkrailOpen.exe** and follow the setup wizard. The first run needs internet access to install dependencies. For a source checkout, run **Launch.cmd** once to compile the launcher.
+**Windows** · Extract the full release ZIP into a writable directory. Double-click **InkrailOpen.exe** and follow the setup wizard. The first run needs internet access to install dependencies. For a source checkout, run **Launch.cmd** once to compile the launcher. See [Windows setup](docs/launcher.md).
 
 **Terminal** · Use Node.js 24 or later with npm. From the project directory, run
 
@@ -49,13 +66,23 @@ Open **Help & docs** from the sign-in screen, **More** or **Settings**. The same
 - [Settings](docs/hosting.md) covers browser sessions, Apps, translation and optional storage services.
 - [Archives](docs/archives.md) covers social posts, ZIP and CBZ previews, downloads and playback.
 
-<img src="public/docs-media/browse.webp" width="245" alt="Browse installed sources"> <img src="public/docs-media/extensions.webp" width="245" alt="Install and configure extensions"> <img src="public/docs-media/workers.webp" width="245" alt="Worker allocation on a phone">
+<p align="center">
+  <img src="public/docs-media/browse.webp" width="31%" alt="Browse installed sources">
+  <img src="public/docs-media/extensions.webp" width="31%" alt="Install and configure extensions">
+  <img src="public/docs-media/workers.webp" width="31%" alt="Worker allocation on a phone">
+</p>
 
 ## Add a source
 
 Open **Browse → Extensions → +** and choose **Inkrail sources**. Check the publisher fingerprint in the [import guide](https://github.com/castrix/inkrail-sources/blob/main/docs/importing.md) before trusting it. Return to **Extensions** and install a package. Start with the example sources to try Inkrail without accessing a website.
 
-Extensions execute code on the host. Install only packages from publishers you trust. [Create a source](docs/extensions.md) or read about the [runtime architecture](docs/architecture.md).
+Extensions execute code on the host. Install only packages from publishers you trust. For compatible Tachiyomi extensions, set up the [optional Java adapter](docs/browse.md#tachiyomi-compatibility).
+
+## Build a source
+
+The [Source SDK](docs/extensions.md) covers the manifest, methods, return values and packaging steps for each native source type. Start with the [working example](docs/extensions.md#build-a-sample-novel) or jump to [manga](docs/extensions.md#manga-and-galleries), [forums](docs/extensions.md#forum-threads) or [Reels](docs/extensions.md#reels-player). Inkrail supplies the reader and player. Your extension supplies the catalog and media.
+
+See [how sources run](docs/architecture.md) and the [release guide](docs/release.md) for host development.
 
 ## Development
 

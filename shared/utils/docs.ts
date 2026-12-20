@@ -10,7 +10,7 @@ export const guides = [
   { slug: 'hosting', title: 'Settings & Apps', section: 'On the host', icon: 'settings', summary: 'HTTPS by IP, cloud backups, Cloudflare R2, Baidu, CDN, browser sessions and local services.' },
   { slug: 'archives', title: 'Import archives', section: 'On the host', icon: 'folder', summary: 'ZIP, CBZ and other files on the host computer.' },
   { slug: 'launcher', title: 'Windows setup', section: 'On the host', icon: 'grid', summary: 'The tray app, access from a phone and updates.' },
-  { slug: 'extensions', title: 'Write a source', section: 'For developers', icon: 'extension', summary: 'Source manifests, capabilities and signed packages.' },
+  { slug: 'extensions', title: 'Source SDK', section: 'For developers', icon: 'extension', summary: 'Build a novel, manga, forum or Reels extension and publish signed packages.' },
   { slug: 'architecture', title: 'How sources run', section: 'For developers', icon: 'repositories', summary: 'Source processes, storage and the worker API.' },
   { slug: 'release', title: 'Prepare a release', section: 'For developers', icon: 'lock', summary: 'Build, verify and package Inkrail Open.' }
 ] as const
