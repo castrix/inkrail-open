@@ -79,6 +79,7 @@ await runtime('.output/public')
 await add('InkrailOpen.exe',await readFile('InkrailOpen.exe'))
 
 for (const path of ['.env.example','package-lock.json','scripts/setup.mjs','scripts/start.mjs','.output/server/index.mjs',
+  'scripts/setup-tachiyomi.mjs','scripts/tachiyomi/prepare-java.mjs','scripts/tachiyomi/java.mjs','scripts/tachiyomi/dependencies.json',
   '.output/server/node_modules/.prisma/client/index.js','public/icon.svg','docs/README.md','InkrailOpen.exe']) {
   if (!seen.has(path)) throw new Error('Missing ' + path)
 }

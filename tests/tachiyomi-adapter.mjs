@@ -1,4 +1,4 @@
-// Run with npm run test:adapter after setup:tachiyomi. Nothing is installed in
+// Run with npm run test:adapter after normal setup. Nothing is installed in
 // the user's library. The repository, signing key, pages and database are local.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { delimiter, resolve } from 'node:path'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
+import { javaTool } from '../scripts/tachiyomi/java.mjs'
 
 test('Inkrail independently loads signed packages, persists settings and reads from a detached repository', { timeout:90000 }, async () => {
   const work = resolve('work')
@@ -30,9 +31,11 @@ test('Inkrail independently loads signed packages, persists settings and reads f
   await new Promise(ok => server.listen(0,'127.0.0.1',ok))
   const port = server.address().port
   const root = 'http://127.0.0.1:' + port
-  const run = (cmd,args) => execFileSync(cmd,args,{ windowsHide:true, cwd:dir, stdio:'pipe' })
   try {
-    assert.equal(await runtime.runtimeAvailable(),true,'Run npm run setup:tachiyomi before this integration test.')
+    assert.equal(await runtime.runtimeAvailable(),true,'Run npm run setup before this integration test.')
+    const home = resolve('.runtime/inkrail-extensions')
+    const { provider } = JSON.parse(await readFile(resolve(home, 'ready.json'), 'utf8'))
+    const run = (cmd,args) => execFileSync(javaTool(home, provider, cmd),args,{ windowsHide:true, cwd:dir, stdio:'pipe' })
     const name = 'eu.kanade.tachiyomi.extension.en.example'
     const sid = '867530909876543210'
     const keyPassword = randomBytes(16).toString('hex')

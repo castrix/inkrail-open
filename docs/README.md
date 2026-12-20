@@ -6,7 +6,7 @@ Inkrail Open is a self-hosted, Tachiyomi-style media server. Read manga and web 
 
 1. Extract the Windows release into a writable folder. Keep all the files together.
 2. Run **InkrailOpen.exe**. Choose a port and a password, then select **Install and start**. The first setup downloads dependencies.
-3. Open the tray icon and sign in. The default local address is [127.0.0.1:4000](http://127.0.0.1:4000).
+3. Open the tray icon and sign in. The default local address is [127.0.0.1:4000](http://127.0.0.1:4000). Both Inkrail and compatible Tachiyomi extensions are ready to install.
 
 See [Windows setup](launcher.md) for a source checkout, updates or access from a phone.
 
@@ -16,9 +16,9 @@ Select **Restore from cloud** in the empty library. Connect the same storage acc
 
 ## Install a source
 
-Inkrail starts with an empty library. Open **Browse → Extensions → +** and select **Inkrail sources**. Check the fingerprint in the [publisher’s guide](https://github.com/castrix/inkrail-sources/blob/main/docs/importing.md) before choosing **Trust and add**.
+Inkrail starts with an empty library. Open **Browse → Extensions → +** and choose **Inkrail sources** or paste a [Tachiyomi repository link](browse.md#optional-repository-example). Check the publisher fingerprint before choosing **Trust and add**. The [Inkrail sources guide](https://github.com/castrix/inkrail-sources/blob/main/docs/importing.md) lists the native catalog fingerprint.
 
-Return to **Extensions**. For a first run, install **Example Novel** or **Example Manga**. These sources use sample content. To explore other catalogs, see [Browse and extensions](browse.md).
+Return to **Extensions** and install a package. The Inkrail catalog includes **Example Novel** and **Example Manga** with sample content. To explore other catalogs, see [Browse and extensions](browse.md).
 
 ## Save your first title
 

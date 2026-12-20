@@ -70,7 +70,9 @@ Use **Browse → Migrate** to review and copy a bookmark to a different source o
 
 ## Tachiyomi compatibility
 
-Inkrail runs compatible extensions through its own Java adapter. The host needs a JDK with `java` and `javac` 17 or later. Run `npm run setup:tachiyomi` in the app directory. Review the publisher and package before installation.
+**Tachiyomi support is ready after normal setup.** Open **Browse → Extensions → +**, paste a repository link and check its publisher. After you choose **Trust and add**, return to **Extensions** to install a package. Browser support in the Windows wizard is a separate option.
+
+Both the wizard and `npm run setup` reuse a JDK 17 or newer when available. If needed, setup downloads a verified local JDK on Windows x64, Linux x64 or ARM64, and macOS Intel or Apple silicon. Other platforms need a compatible JDK on `PATH` or in `JAVA_HOME`. To repair an interrupted installation, retry the wizard or repeat normal setup.
 
 ### Optional repository example
 

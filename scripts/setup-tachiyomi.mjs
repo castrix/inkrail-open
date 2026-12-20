@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { prepareJava } from './tachiyomi/prepare-java.mjs'
+import { javaTool } from './tachiyomi/java.mjs'
 import { delimiter, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -10,10 +12,9 @@ const target = resolve(project, '.runtime/inkrail-extensions')
 const manifest = JSON.parse(await readFile(resolve(src, 'dependencies.json'), 'utf8'))
 const options = { cwd: project, windowsHide: true, stdio: 'inherit' }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const execute = (cmd,args) => execFileSync(cmd, args, options)
-try {
-  execFileSync('javac', ['-version'], { windowsHide:true, stdio:'pipe' })
-} catch { throw new Error('Install a JDK (17 or newer) and make java and javac available on PATH.') }
+console.log('Setting up Tachiyomi extension support...')
+const provider = await prepareJava(target)
+const execute = (cmd,args) => execFileSync(javaTool(target, provider, cmd), args, options)
 
 async function dependency({ artifact, scope, sha256 }) {
   const [group,name,version] = artifact.split(':')
@@ -36,7 +37,7 @@ async function dependency({ artifact, scope, sha256 }) {
   return dest
 }
 
-console.log('Preparing the Inkrail extension adapter…')
+console.log('Checking Tachiyomi dependencies...')
 const queue = [...manifest]
 const files = new Map()
 async function worker() {
@@ -47,11 +48,23 @@ async function worker() {
 }
 await Promise.all([worker(), worker(), worker(), worker()])
 const classpath = (...scopes) => manifest.filter(x => scopes.includes(x.scope)).map(x => files.get(x.artifact)).join(delimiter)
-const kotlin = (await readdir(resolve(src,'src'))).filter(name => name.endsWith('.kt')).map(name => resolve(src,'src',name))
-execute('javac', ['--release','17','-proc:none','-encoding','UTF-8','-cp',classpath('tools'),'-d',resolve(target,'verifier'),
-  resolve(src,'PackageTool.java'),resolve(src,'DexTypes.java')])
-execute('java',['-Xmx650m','-XX:ActiveProcessorCount=3','-Dfile.encoding=UTF-8','-cp',classpath('lib','compiler'),
-  'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17',
-  '-cp',classpath('lib'),'-d',resolve(target,'classes'),...kotlin])
-await writeFile(resolve(target,'ready.json'), JSON.stringify({ version:1, dependencies:digest(JSON.stringify(manifest)) }))
-console.log('Inkrail extension adapter ready. Manage repositories and install sources from Browse.')
+const kotlin = (await readdir(resolve(src,'src'))).filter(name => name.endsWith('.kt')).sort().map(name => resolve(src,'src',name))
+const sources = [resolve(src,'PackageTool.java'), resolve(src,'DexTypes.java'), ...kotlin]
+const build = digest(JSON.stringify(await Promise.all(sources.map(async file => digest(await readFile(file))))))
+const dependencies = digest(JSON.stringify(manifest))
+const receipt = resolve(target,'ready.json')
+const last = await readFile(receipt,'utf8').then(JSON.parse).catch(() => null)
+const compiled = () => Promise.all(['verifier/PackageTool.class','verifier/DexTypes.class','classes/inkrail/InkrailKt.class']
+  .map(file => access(resolve(target,file)))).then(() => true, () => false)
+if (last?.version !== 1 || last.dependencies !== dependencies || last.build !== build || !await compiled()) {
+  await rm(receipt, { force:true })
+  console.log('Compiling the Tachiyomi adapter...')
+  execute('javac', ['--release','17','-proc:none','-encoding','UTF-8','-cp',classpath('tools'),'-d',resolve(target,'verifier'),
+    resolve(src,'PackageTool.java'),resolve(src,'DexTypes.java')])
+  execute('java',['-Xmx650m','-XX:ActiveProcessorCount=3','-Dfile.encoding=UTF-8','-cp',classpath('lib','compiler'),
+    'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17',
+    '-cp',classpath('lib'),'-d',resolve(target,'classes'),...kotlin])
+  if (!await compiled()) throw Error('Tachiyomi adapter compilation did not finish. Retry setup.')
+}
+await writeFile(receipt, JSON.stringify({ version:1, dependencies, build, provider }))
+console.log('Tachiyomi support is ready. Add a trusted repository in Browse > Extensions.')

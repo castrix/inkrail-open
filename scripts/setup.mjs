@@ -23,4 +23,5 @@ await (await open(databasePath, 'a')).close()
 const databaseUrl = `file:${databasePath.replaceAll('\\', '/')}${params.length ? '?' + params.join('?') : ''}`
 const result = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'db', 'push'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, DATABASE_URL: databaseUrl } })
 if (result.error) throw result.error
-process.exitCode = result.status ?? 1
+if (result.status === 0) await import('./setup-tachiyomi.mjs')
+else process.exitCode = result.status ?? 1

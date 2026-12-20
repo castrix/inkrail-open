@@ -18,7 +18,9 @@ Inkrail uses [zip.js](https://github.com/gildas-lormeau/zip.js) under the BSD-3-
 - [pinyin-pro](https://github.com/zh-lx/pinyin-pro) supports name lookup in the dictionary. See the [MIT license](docs/licenses/pinyin-pro.txt).
 - [Forge](https://github.com/digitalbazaar/forge) supports the optional HTTPS setup. See the [Forge license](docs/licenses/node-forge.txt).
 
-## Optional extension adapter
+## Tachiyomi extension adapter
+
+When a compatible JDK is unavailable, setup downloads [Eclipse Temurin 17](https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.21.1%2B2) into the local runtime directory. The archive retains its upstream licenses and notices. Inkrail checks its SHA-256 digest before extraction.
 
 The adapter is built from Inkrail's [Kotlin and Java sources](scripts/tachiyomi/). Setup downloads build tools and libraries separately. The [dependency manifest](scripts/tachiyomi/dependencies.json) records exact versions and SHA-256 digests. Each library retains its upstream license and notices.
 

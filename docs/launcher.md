@@ -7,7 +7,9 @@ Extract the full release ZIP into a writable directory. Keep all of its files to
 1. Double-click **InkrailOpen.exe**. Inkrail looks for Node.js 24 or newer with npm. Keep Node.js installed for future launches.
 2. If needed, choose **Install Node.js LTS** in the wizard. The wizard uses Windows Package Manager. If it is unavailable, install Node.js and npm manually and reopen setup.
 3. Choose a password and an available web port. The default is **4000**. Leave network access off to use only this PC.
-4. Select **Install and start**. Setup downloads dependencies and prepares your private configuration and library database. Select **Start Inkrail Open** when ready.
+4. Select **Install and start**. Setup prepares your configuration, library database and Tachiyomi support automatically. Select **Start Inkrail Open** when ready.
+
+Open **Browse → Extensions → +** to [add a Tachiyomi repository](browse.md#optional-repository-example). The wizard reuses a compatible JDK or downloads a verified copy into Inkrail’s own folder (about 190 MB). It leaves system Java settings alone.
 
 Browser support is optional. You can install it in the wizard or later from tray settings. The launcher uses Windows .NET Framework 4.x. Git, Python, Docker and the .NET SDK are optional.
 

@@ -84,7 +84,7 @@ async function apply(action: 'install' | 'enable' | 'disable' | 'configure' | 'r
         <BrowsePreferences :key="preferences" :source="preferences" />
       </template>
       <template v-else>
-        <p v-if="item.bridge && !summary.runtime" class="browse-note">Run <code>npm run setup:tachiyomi</code> on the Inkrail PC to prepare the Inkrail extension adapter.</p>
+        <p v-if="item.bridge && !summary.runtime" class="browse-note">Tachiyomi support needs repair. <NuxtLink class="text-gold" to="/docs/browse#tachiyomi-compatibility">Retry setup on the host</NuxtLink>.</p>
         <p v-if="installing" class="browse-note">This extension runs code on your computer. Install only if you trust {{ item.repository }}.</p>
         <div v-else class="package-actions">
           <NuxtLink v-if="!item.bridge" class="btn btn-quiet" :to="{ path: '/extension-settings', query: { source: item.id } }">Source settings</NuxtLink>

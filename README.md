@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/castrix/inkrail-open/releases/download/v2.0.0/InkrailOpen-v2.0.0-windows-x64.zip"><strong>Download v2.0.0 for Windows x64</strong></a><br>
+  <a href="https://github.com/castrix/inkrail-open/releases/download/v2.0.1/InkrailOpen-v2.0.1-windows-x64.zip"><strong>Download v2.0.1 for Windows x64</strong></a><br>
   <a href="docs/README.md">Get started</a> ·
   <a href="https://github.com/castrix/inkrail-sources">Sources</a> ·
   <a href="docs/extensions.md">Source SDK</a>
 </p>
 
-Host your library on your computer and open it from a browser on your phone or desktop. Search across installed sources, organize shelves and pick up where you left off. Inkrail can [download new chapters on a schedule](docs/workspace.md#schedule-a-title).
+Host your library on your computer and open it from a browser on your phone or desktop. **Support for native Inkrail and compatible [Tachiyomi extensions](docs/browse.md#tachiyomi-compatibility) is built in.** Search across installed sources, organize shelves and [download new chapters on a schedule](docs/workspace.md#schedule-a-title).
 
 - **Manga, webtoons and galleries** — Read page by page or scroll continuously. Use [Sync now](docs/reading.md#check-a-manga-for-updates) to pick up new chapters.
 - **Web novels** — Read [offline or as EPUB](docs/reading.md#offline-library-and-epub), turn on AI translation and look up [characters](docs/character-art.md) without spoilers beyond your last completed chapter.
@@ -31,6 +31,8 @@ Host your library on your computer and open it from a browser on your phone or d
 The screenshots use fictional books and original demo artwork. A new installation starts with an empty library. [Install a source](#add-a-source) for the catalogs you want. Forum and Reels views appear with compatible extensions.
 
 ## Version 2.0
+
+[Version 2.0.1](docs/releases/v2.0.1.md) prepares Tachiyomi support automatically in the Windows wizard and terminal setup. Choose your repositories and extensions in **Browse**.
 
 See the [release notes](docs/releases/v2.0.0.md) for changes to [AI providers](docs/workspace.md#ai-agent-settings), [HTTPS by IP](docs/hosting.md#https-by-ip), [source verification from a phone](docs/hosting.md#browser-sessions) and cloud storage.
 
@@ -76,7 +78,7 @@ Open **Help & docs** from the sign-in screen, **More** or **Settings**. The same
 
 Open **Browse → Extensions → +** and choose **Inkrail sources**. Check the publisher fingerprint in the [import guide](https://github.com/castrix/inkrail-sources/blob/main/docs/importing.md) before trusting it. Return to **Extensions** and install a package. Start with the example sources to try Inkrail without accessing a website.
 
-Extensions execute code on the host. Install only packages from publishers you trust. For compatible Tachiyomi extensions, set up the [optional Java adapter](docs/browse.md#tachiyomi-compatibility).
+For **Tachiyomi**, open **Browse → Extensions → +** and paste a [repository link](docs/browse.md#optional-repository-example). Review the publisher, choose **Trust and add** and install the packages you want. Setup takes care of Java. Extensions execute code on the host, so install only packages from publishers you trust.
 
 ## Build a source
 

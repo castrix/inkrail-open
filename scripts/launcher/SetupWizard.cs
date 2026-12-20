@@ -117,7 +117,7 @@ internal sealed class SetupWizard : Form
         node = FindNode();
         heading.Text = settingsMode ? "Settings" : "Welcome to Inkrail Open";
         configuration.Visible = false; install.Visible = node == null;
-        dependency.Text = node == null ? "Node.js 24+ with npm is required. Install it below, or install it manually and reopen this window. Windows may ask for administrator approval." : "Node.js " + Execute(node, "--version", null, null).Trim() + " and npm are ready. No installation needed.";
+        dependency.Text = node == null ? "Node.js 24+ with npm is required. Install it below, or install it manually and reopen this window. Windows may ask for administrator approval." : "Node.js " + Execute(node, "--version", null, null).Trim() + " and npm are ready." + (settingsMode ? "" : " Setup includes Tachiyomi extensions and downloads a private copy of Java if needed (about 190 MB).");
         next.Enabled = node != null; next.Text = settingsMode ? "Save and restart" : "Next";
         if (node != null) {
             try {
@@ -161,7 +161,7 @@ internal sealed class SetupWizard : Form
         if (done) { DialogResult = DialogResult.OK; Close(); return; }
         if (step == 0) {
             step = 1; heading.Text = "First configuration";
-            dependency.Text = "Choose your port and login password. Existing library data and other settings are preserved. Keep the generated password or enter your own (at least 8 characters).";
+            dependency.Text = "Choose a port and keep the generated password or enter at least 8 characters. Setup preserves your library and prepares Tachiyomi support automatically.";
             configuration.Visible = true; next.Text = "Install and start"; return;
         }
         if (password.Text.Length < 8 || password.Text.IndexOfAny(new char[] { '\r', '\n', '"', '\'', '`', '\0' }) >= 0) { MessageBox.Show("Use at least 8 password characters, without quotes, backticks or line breaks.", Text); return; }
@@ -169,7 +169,7 @@ internal sealed class SetupWizard : Form
         string payload = json.Serialize(new Dictionary<string, string> { { "port", port.Value.ToString() }, { "host", selectedHost }, { "password", password.Text }, { "dnsEnabled", dnsEnabled.Checked ? "true" : "false" }, { "dnsServers", dnsServers.Text } });
         bool installBrowser = browser.Checked;
         heading.Text = settingsMode ? "Applying settings" : "Preparing Inkrail Open";
-        dependency.Text = "Please keep this window open. Initial download and build can take several minutes.";
+        dependency.Text = settingsMode ? "Please keep this window open." : "Installing dependencies and preparing Tachiyomi support. This may take several minutes.";
         RunWork(delegate {
             Execute(node, "scripts/launcher/configure.mjs save", payload, null);
             if (!settingsMode) {
@@ -181,7 +181,7 @@ internal sealed class SetupWizard : Form
             File.WriteAllText(Path.Combine(Program.Root, "data", "launcher", "node-path.txt"), node);
             if (!settingsMode) File.WriteAllText(Path.Combine(Program.Root, "data", "launcher", "setup.complete"), "1");
         }, delegate {
-            done = true; heading.Text = "Ready"; dependency.Text = settingsMode ? "Settings saved. Continue to restart Inkrail Open." : "Setup is complete. Use your chosen password to sign in. Inkrail Open will run in the system tray.";
+            done = true; heading.Text = "Ready"; dependency.Text = settingsMode ? "Settings saved. Continue to restart Inkrail Open." : "Tachiyomi support is ready. Sign in and open Browse > Extensions > + to add a trusted repository. Inkrail Open will run in the system tray.";
             next.Text = settingsMode ? "Restart Inkrail Open" : "Start Inkrail Open"; next.Enabled = true;
         });
     }

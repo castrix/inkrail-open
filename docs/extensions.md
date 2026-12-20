@@ -13,7 +13,7 @@ Pick one `mediaType` per package. Each name in `capabilities` enables a method o
 
 All four types export `metadata`. Add [URL lookup](#catalog-and-assets), [torrents](#torrent-fallback) or [browser sessions](#browser-sessions) where needed. The [TypeScript interface](../extensions/sdk.ts) defines the calls and the [manifest schema](../extensions/runtime.mjs) defines the allowed fields.
 
-[Archive Collection](archives.md) handles archives and direct file imports inside Inkrail. To run an existing compatible Tachiyomi package, use the [Java adapter](browse.md#tachiyomi-compatibility) with JDK 17 or newer. Native sources run on Node.js without Java.
+[Archive Collection](archives.md) handles archives and direct file imports inside Inkrail. Normal setup prepares the [Tachiyomi adapter](browse.md#tachiyomi-compatibility) automatically. Add a compatible repository directly in Browse. Native sources run on Node.js.
 
 ## Build a sample novel
 

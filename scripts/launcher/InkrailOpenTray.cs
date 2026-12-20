@@ -35,6 +35,7 @@ internal static class Program
                 Directory.SetCurrentDirectory(Root);
                 string node = SetupWizard.FindNode();
                 bool ready = File.Exists(Path.Combine(Root, "data", "launcher", "setup.complete")) && File.Exists(Path.Combine(Root, ".env")) && File.Exists(Path.Combine(Root, ".output", "server", "index.mjs")) && File.Exists(Path.Combine(Root, "node_modules", "@prisma", "client", "package.json"));
+                ready = ready && File.Exists(Path.Combine(Root, ".runtime", "inkrail-extensions", "ready.json"));
                 if (!ready || node == null || (args.Length > 0 && args[0] == "--setup")) {
                     using (var wizard = new SetupWizard(false)) if (wizard.ShowDialog() != DialogResult.OK) return;
                 } else File.WriteAllText(Path.Combine(Root, "data", "launcher", "node-path.txt"), node);

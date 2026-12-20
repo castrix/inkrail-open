@@ -5,6 +5,7 @@ import { availableParallelism, freemem } from 'node:os'
 import { delimiter, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import artifacts from '../../../scripts/tachiyomi/dependencies.json'
+import { javaTool } from '../../../scripts/tachiyomi/java.mjs'
 import type { AdapterPackage, InstalledTachi } from '../../../shared/utils/tachiyomi'
 import { scraperProxyUrl } from '../scraper-dns'
 import { dataRoot, writeAtomic } from '../storage'
@@ -18,20 +19,27 @@ const classpath = (scope: string, folder: string) => [resolve(home, folder), ...
 })].join(delimiter)
 const verifier = classpath('tools', 'verifier')
 const engine = classpath('lib', 'classes')
-const installMessage = 'Run npm run setup:tachiyomi on the Inkrail PC to prepare the extension adapter.'
+const installMessage = 'Tachiyomi support needs repair. Reopen Inkrail setup on the host and retry.'
 const javaEnvironment = () => Object.fromEntries(['Path', 'PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'JAVA_HOME', 'LANG']
   .filter(k => process.env[k]).map(k => [k, process.env[k]]))
 export const runtimeRoot = () => resolve(dataRoot(), 'tachiyomi')
 
-export async function runtimeAvailable() {
+async function adapterJava() {
   try {
     const [ready] = await Promise.all([
       readFile(resolve(home,'ready.json'),'utf8'), access(resolve(home,'verifier/PackageTool.class')),
       access(resolve(home, 'classes/inkrail/InkrailKt.class'))
     ])
-    const { version, dependencies } = JSON.parse(ready)
-    return version === 1 && dependencies === sha(JSON.stringify(artifacts))
-  } catch { return false }
+    const { version, dependencies, provider } = JSON.parse(ready)
+    if (version !== 1 || dependencies !== sha(JSON.stringify(artifacts))) return
+    const java = javaTool(home, provider)
+    if (java !== 'java') await access(java)
+    return java
+  } catch { return undefined }
+}
+
+export async function runtimeAvailable() {
+  return !!await adapterJava()
 }
 
 type Identity = Pick<InstalledTachi, 'packageName' | 'origin' | 'adapter'>
@@ -44,7 +52,8 @@ function artifactPath(pkg: Identity) {
 // Both inputs are signed archives. Only after identity and signature verification
 // can the install process translate DEX to JVM classes or publish a local package.
 async function prepare(bytes: Buffer, format: 'jar' | 'apk', key: string, packageName: string, version: string, pkg?: Identity) {
-  if (!await runtimeAvailable()) throw new Error(installMessage)
+  const java = await adapterJava()
+  if (!java) throw new Error(installMessage)
   const staging = resolve(runtimeRoot(), 'staging')
   await mkdir(staging, { recursive:true })
   const base = resolve(staging, randomBytes(16).toString('hex'))
@@ -55,7 +64,7 @@ async function prepare(bytes: Buffer, format: 'jar' | 'apk', key: string, packag
   try {
     const args = ['-Xmx224m','-XX:ActiveProcessorCount=2','-cp',verifier,'PackageTool',input,key,packageName,version]
     if (convert) args.push(target)
-    const result = await run('java', args, { windowsHide:true, timeout:60_000, env:javaEnvironment() }).catch(error => {
+    const result = await run(java, args, { windowsHide:true, timeout:60_000, env:javaEnvironment() }).catch(error => {
       if (error.code === 'ENOENT') throw new Error(installMessage)
       throw new Error('Could not verify or prepare this ' + format.toUpperCase() + '. Check the publisher, package version and compatibility.')
     })
@@ -108,7 +117,8 @@ class Worker {
   }
   private async start(pkg: Identity) {
     const jar = artifactPath(pkg)
-    if (!await runtimeAvailable()) throw new Error(installMessage)
+    const java = await adapterJava()
+    if (!java) throw new Error(installMessage)
     if (sha(await readFile(jar)) !== pkg.adapter!.sha256) throw new Error('The extension files changed. Reinstall the package in Browse.')
     const cwd = resolve(runtimeRoot(), 'settings', namespace(pkg))
     await mkdir(cwd, { recursive:true })
@@ -117,7 +127,7 @@ class Worker {
       '-Djava.awt.headless=true','-Duser.home=' + cwd,'-Dinkrail.data=' + cwd]
     if (proxy) args.push('-Dhttps.proxyHost=127.0.0.1', '-Dhttps.proxyPort=' + new URL(proxy).port)
     if (this.retired) throw unavailable()
-    const child = this.child = spawn('java', [...args, '-cp',engine,'inkrail.InkrailKt',jar,pkg.adapter!.entry], {
+    const child = this.child = spawn(java, [...args, '-cp',engine,'inkrail.InkrailKt',jar,pkg.adapter!.entry], {
       cwd, windowsHide:true, env:javaEnvironment(), stdio:['pipe','pipe','pipe']
     })
     child.stdout.on('data', (chunk: Buffer) => {
