@@ -1,15 +1,22 @@
-export interface ReaderEntity {
+import type { DictionaryDetails } from './dictionary'
+
+export interface ReaderEntity extends DictionaryDetails {
   id: string
   type: 'CHARACTER' | 'PLACE' | string
   originalName: string
   translatedName?: string | null
   aliases: string[]
   description: string
+  fullDescription?: string
   avatarUrl?: string | null
   fullBodyImageUrl?: string | null
   mentionedHere?: boolean
   firstIntroduction?: ReaderEntityContext | null
   lastAppearanceBeforeChapter?: ReaderEntityContext | null
+}
+
+export function displaySkinKey(entry:ReaderEntity) {
+  return 'inkrail:dictionary:skin:' + (entry.skinChoices?.find(s=>s.position<=(entry.throughPosition ?? Infinity))?.entryId || entry.id)
 }
 
 export interface ReaderEntityContext {

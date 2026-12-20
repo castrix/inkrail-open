@@ -4,6 +4,7 @@ import { indexNovelChapters } from './novel-indexing'
 import { jobFailure, unavailableChapter } from './job-error'
 import { payloadChapterIds, torrentFallbackReason, unfinishedChapterStates } from '../../shared/utils/job-payload'
 import { queueMetadata, refreshTranslation } from './novel-metadata'
+import { defaultTarget } from './dictionary/language'
 import { isBridgeSource } from '../../shared/utils/tachiyomi'
 import { queueExtensionChapters, prepareExtensionDownload, deferredJobChapter } from './tachiyomi/chapters'
 import { rememberNovelDirectory } from './novel-directory'
@@ -50,7 +51,7 @@ export async function upsertSourceNovel(input: NovelMetadata & { language?: stri
     await refreshTranslation(existing, current)
     return current
   }
-  return prisma.novel.create({ data: { ...metadata, targetLanguage: process.env.TRANSLATION_TARGET_LANGUAGE || 'English', slug: await availableSlug(metadata) } })
+  return prisma.novel.create({ data: { ...metadata, targetLanguage: defaultTarget(), slug: await availableSlug(metadata) } })
 }
 
 export async function upsertAdultManga(metadata: MangaMetadata, saveDirectory = true) {

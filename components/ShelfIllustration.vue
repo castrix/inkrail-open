@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ scene: 'shelves' | 'rename' | 'move' | 'recycle' | 'bin' }>()
+defineProps<{ scene: 'shelves' | 'rename' | 'move' | 'recycle' | 'bin' | 'cloud' | 'archive' }>()
 </script>
 
 <template>
@@ -24,6 +24,29 @@ defineProps<{ scene: 'shelves' | 'rename' | 'move' | 'recycle' | 'bin' }>()
         <path d="M48 65h41" stroke="#d7ab87" stroke-width="1.5"/>
         <path d="M84 63v16l5-3 5 3V63" fill="#f48667" stroke-width="1.6"/>
         <path d="M113 60v7m5-7v7" stroke="#ffdeb2" stroke-width="1.8"/>
+      </g>
+      <g v-else-if="scene === 'cloud'">
+        <path d="M71 61q10-35 37-23 13 5 14 24" fill="#fff0d3"/>
+        <g transform="rotate(12 115 49)">
+          <rect x="94" y="19" width="15" height="41" rx="3" fill="#b19aea"/>
+          <rect x="109" y="11" width="17" height="47" rx="3" fill="#f49876"/>
+          <path d="M98 25h7m-7 5h7m8-12h9m-9 5h9m-8 13h7" stroke="#ffedc0"/>
+          <path d="M110 12v32m-15-21v24" stroke="#42294f" opacity=".2"/>
+        </g>
+        <path d="M36 76c-19 0-22-25-3-28a19 19 0 0 1 23-14l32 8c13-10 30-4 33 9 22-2 26 25 9 29Z" fill="#9dbbe8"/>
+      </g>
+      <g v-else-if="scene === 'archive'">
+        <path d="M35 50l10-15h73l12 15v29H35Z" fill="#735170"/>
+        <g transform="rotate(13 109 37)">
+          <rect x="95" y="9" width="32" height="44" rx="4" fill="#b79cee"/>
+          <path d="M100 16h21m-21 5h21" stroke="#f8eaff" stroke-width="2"/>
+        </g>
+        <g transform="rotate(-8 103 42)">
+          <rect x="80" y="22" width="46" height="38" rx="3.5" fill="#fff0d4"/>
+          <path d="M85 27h36v24H85z" fill="#a4d9ed" stroke-width="1.4"/>
+          <circle cx="111" cy="34" r="4" fill="#ffcd76" stroke="none"/>
+          <path d="m85 45 10-10 9 10 6-5 11 8v3H85Z" fill="#6ab4a5" stroke-width="1.4"/>
+        </g>
       </g>
       <g v-else>
         <path d="m41 50-16-8 10-13 20 8 57-1 18 13-15 33H45Z" fill="#a16e58"/>
@@ -60,7 +83,30 @@ defineProps<{ scene: 'shelves' | 'rename' | 'move' | 'recycle' | 'bin' }>()
         <path d="M51 44h5m26 0h5" stroke="#f6a892" stroke-width="3"/>
         <path d="m48 41-9-2m9 6-10 2m52-6 9-2m-9 6 10 2" stroke-width="1.6"/>
       </g>
-      <g v-if="scene !== 'shelves' && scene !== 'rename'">
+      <g v-if="scene === 'cloud'">
+        <path d="M42 87c-20 0-25-30-2-32q13-10 26-2c7-3 14-4 24 0 10-15 32-9 34 4 24-3 25 30 3 30Z" fill="#83a4d9"/>
+        <path d="M41 81c-15 0-22-21 1-25q10-10 24-1c9-4 16-3 25 0 11-16 30-7 32 4 20-2 21 21 3 22Z" fill="#b9e2f9" stroke="none"/>
+        <path d="M30 69q0-8 10-9m52-2q3-7 11-7m-59 25h17m4 0h4" stroke="#f4ffff" stroke-width="3"/>
+        <path d="M106 67h12" stroke="#8bbde2"/>
+        <g class="cloud-clock">
+          <circle cx="121" cy="70" r="20" fill="#ffab78"/>
+          <circle cx="121" cy="70" r="15.4" fill="#ffefcb" stroke="#bc655f" stroke-width="1.7"/>
+          <path d="M121 58v1m0 22v1m-12-12h1m22 0h1" stroke="#c77a60"/>
+          <path d="M121 61v9l6 4" stroke-width="2.9"/>
+          <circle cx="121" cy="70" r="1.5" fill="#4b3547"/>
+        </g>
+      </g>
+      <g v-else-if="scene === 'archive'">
+        <rect x="36" y="49" width="93" height="39" rx="6" fill="#d8795c"/>
+        <path d="M37 53h72v34H43q-6 0-6-6Z" fill="#f8a572" stroke="none"/>
+        <rect x="32" y="48" width="101" height="11" rx="3.5" fill="#ffd098"/>
+        <path d="M114 50h15v7h-15z" fill="#ee9669" stroke="none"/>
+        <rect x="55" y="65" width="34" height="15" rx="3" fill="#fff1d4" stroke-width="1.8"/>
+        <path d="M64 72h16" stroke="#a26354"/>
+        <circle cx="122" cy="73" r="17" fill="#98dec9"/>
+        <path d="M122 64v12m-6-6 6 6 6-6m-13 11h14" stroke-width="2.8"/>
+      </g>
+      <g v-else-if="scene !== 'shelves' && scene !== 'rename'">
         <path d="M37 50h92l-5 37H42Z" fill="#db8962"/>
         <path d="M40 50h71l-4 37H43Z" fill="#efa573" stroke="none"/>
         <path d="M37 50h93l10 13h-28l-1-10-6 10H29Z" fill="#ffd09a"/>
@@ -96,7 +142,9 @@ defineProps<{ scene: 'shelves' | 'rename' | 'move' | 'recycle' | 'bin' }>()
   .pen { transform-origin:5% 95%; animation:write .5s ease-in-out; }
   .packed-books { animation:pack .32s cubic-bezier(.23,1,.32,1); }
   .arrow { animation:lift .35s cubic-bezier(.23,1,.32,1); }
+  .cloud-clock { transform-origin:121px 70px; animation:rock .44s ease-out; }
 }
+@keyframes rock { from { transform:rotate(-12deg); } 65% { transform:rotate(4deg); } }
 @keyframes twinkle { from { opacity:.5; transform:scale(.94); } to { opacity:1; } }
 @keyframes blink { 0%, 65%, 69%, 100% { transform:scaleY(1); } 67% { transform:scaleY(.12); } }
 @keyframes curl { 0%, 70%, 100% { transform:rotate(0); } 83% { transform:rotate(-10deg); } }

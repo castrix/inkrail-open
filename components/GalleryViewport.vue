@@ -152,6 +152,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .gallery-viewport { overflow-anchor:none; }
+/* Virtual spacers must take effect before scroll restoration, even with the
+   global reduced-motion rule that sets a duration on every element. */
+#gallery-page-previews { transition-property:none; }
 article { position:relative; scroll-margin-block-start:58px; }
 @media(min-width:960px) { article { scroll-margin-block-start:126px; } }
 article.jump-target { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }

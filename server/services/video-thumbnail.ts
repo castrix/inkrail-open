@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { playableMediaPath } from './reader-media'
-import { dataRoot } from './storage'
+import { thumbnailPath } from './archive-cache-paths'
 
 const preparing = new Map<string, Promise<Buffer>>()
 const require = createRequire(resolve(process.cwd(), 'package.json'))
@@ -22,8 +22,7 @@ function capture(executable: string, source: string, target: string, seek: strin
 
 export async function videoThumbnail(stored: string): Promise<Buffer> {
   const source = await playableMediaPath(stored), file = await stat(source)
-  const identity = createHash('sha256').update(`v1:${stored}:${file.size}:${file.mtimeMs}`).digest('hex')
-  const target = resolve(dataRoot(), 'archives', 'thumbnail-cache', `${identity}.jpg`)
+  const target = thumbnailPath(stored, file)
   const cached = await readFile(target).catch(() => undefined)
   if (cached?.length) return cached
   if (preparing.has(target)) return preparing.get(target)!

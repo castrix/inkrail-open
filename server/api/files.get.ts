@@ -5,6 +5,7 @@ import { downloadEntries } from '~/server/services/download-inventory'
 import { storedCdnLinks } from '~/server/services/baidu-cdn'
 import { serveLocalFile } from '~/server/services/reader-media'
 import { dataRoot } from '~/server/services/storage'
+import { archiveBackupExcluded } from '~/server/services/archive-backup-policy'
 
 const roots = ['library', 'archives', 'torrents']
 export default defineEventHandler(async event => {
@@ -32,9 +33,9 @@ export default defineEventHandler(async event => {
     if (key.startsWith('..') || isAbsolute(key) || key.split(/[\\/]/).join('/') !== folder) throw missing()
     const delivery = await deliveryFor(event)
     if (query.transfer === '1') {
-      if (!delivery.cdn || delivery.provider !== 'baidu') return { file: null }
+      if (!delivery.cdn || delivery.provider !== 'baidu' || archiveBackupExcluded(folder)) return { file: null }
       const [links, info] = await Promise.all([storedCdnLinks(local), stat(local)])
-      return { file: { urls: links.slice(0, 2), size: info.size, name: parts.at(-1)! } }
+      return { file: links.length ? { urls: links.slice(0, 2), size: info.size, name: parts.at(-1)! } : null }
     }
     const url = await deliveryUrl(delivery, local, { attachment: true })
     if (url) return redirectDownload(event, url)

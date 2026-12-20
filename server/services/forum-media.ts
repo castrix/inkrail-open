@@ -7,6 +7,11 @@ import { rasterContentType } from '~/shared/utils/raster-format'
 import { imageAccessReasons, type ImageAccess, type ForumAsset } from '~/shared/utils/forum'
 
 const chunk = 2 * 1024 * 1024
+// A source returns each requested range as one buffer. Deliver the MP4
+// header and first frames early, then grow to full throughput. Short,
+// explicitly bounded requests still take a single round trip.
+const opening = 192 * 1024
+const followUp = 512 * 1024
 type Transfer = ForumAsset | {kind:'image_error'; reason:ImageAccess}
 const inflight = new Map<string, Promise<Transfer | undefined>>()
 const video = /^video\/(?:mp4|webm|quicktime|ogg)$/
@@ -38,22 +43,29 @@ function fragment(part: Transfer | undefined, from: number, to: number, type: st
 }
 
 export async function serveForumMedia(event:H3Event, source:string, token:string, playbackOnly = false) {
+  const manifest = z.string().uuid().safeParse(token).success ? await sourceManifest(source).catch(() => null) : null
+  const read = manifest?.mediaType === 'FORUM' && manifest.capabilities.includes('threads')
+    ? (start: number, end: number) => forumTransfer(source, token, start, end) : undefined
+  return serveSourceMedia(event, read, playbackOnly)
+}
+
+// Native video sources and forum attachments share bounded range handling.
+export async function serveSourceMedia(event: H3Event, read?: (start: number, end: number) => Promise<Transfer | undefined>, playbackOnly = false) {
   setHeader(event, 'cache-control', 'private, no-store, no-transform')
   setHeader(event, 'x-content-type-options', 'nosniff')
   setHeader(event, 'cross-origin-resource-policy', 'same-origin')
   setHeader(event, 'content-security-policy', "default-src 'none'; sandbox")
   const fail = (code = 404) => { setResponseStatus(event, code); return '' }
   if (event.method !== 'GET' && event.method !== 'HEAD') return fail(405)
-  if (!z.string().uuid().safeParse(token).success) return fail()
-  const manifest = await sourceManifest(source).catch(() => null)
-  if (manifest?.mediaType !== 'FORUM' || !manifest.capabilities.includes('threads')) return fail()
+  if (!read) return fail()
   const range = getHeader(event, 'range')
   let initial: ReturnType<typeof mediaRange>
   try { initial = mediaRange(range, Number.MAX_SAFE_INTEGER) } catch { return fail(416) }
   const suffix = range?.startsWith('bytes=-')
   const start = suffix ? 0 : initial?.start || 0
-  const end = suffix || event.method === 'HEAD' ? start : Math.min(initial?.end ?? Infinity, start + chunk - 1)
-  const first = await forumTransfer(source, token, start, end)
+  const length = initial ? initial.end - start + 1 : Infinity
+  const end = suffix || event.method === 'HEAD' ? start : start + (length <= followUp ? length : opening) - 1
+  const first = await read(start, end)
   if (first?.kind==='image_error') {
     if (playbackOnly) return fail()
     setHeader(event,'x-inkrail-image-access',first.reason)
@@ -104,9 +116,10 @@ export async function serveForumMedia(event:H3Event, source:string, token:string
       offset += firstBytes.length
     }
     while (offset <= to && !event.node.res.destroyed) {
-      const last = Math.min(to, offset + chunk - 1)
-      const data = fragment(await forumTransfer(source, token, offset, last), offset, last, type, total)
-      if (!data) throw new Error('Forum media interrupted')
+      const size = offset - from < followUp ? followUp : chunk
+      const last = Math.min(to, offset + size - 1)
+      const data = fragment(await read!(offset, last), offset, last, type, total)
+      if (!data) throw new Error('Source media interrupted')
       yield data
       offset += data.length
     }

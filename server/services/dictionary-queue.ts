@@ -1,4 +1,6 @@
 import prisma from '../lib/prisma'
+import { availableLabels } from './dictionary/store'
+import { languageCode } from '../../shared/utils/translation-languages'
 import { Prisma, type ScrapeJob } from '@prisma/client'
 
 const DICTIONARY_DEPENDENTS = ['TRANSLATE_CHAPTER', 'REPAIR_TRANSLATION']
@@ -8,14 +10,18 @@ export function dictionaryScanCurrent(chapter: { sourceHash: string | null, ency
   return chapter.encyclopediaScan?.status === 'COMPLETED' && chapter.encyclopediaScan.sourceHash === chapter.sourceHash && (!upgradeIdentity || chapter.encyclopediaScan.identityVersion >= 2)
 }
 
-export async function queueEncyclopediaScans(novelId: string, chapterIds?: string[], options: { retryFailed?: boolean, upgradeIdentity?: boolean, requirePending?: boolean } = {}) {
+export async function queueEncyclopediaScans(novelId: string, chapterIds?: string[], options: { retryFailed?: boolean, upgradeIdentity?: boolean, sourceIdentity?: boolean, requirePending?: boolean, language?:string, bookLanguage?:string } = {}) {
   const chapters = await prisma.chapter.findMany({
     where: { novelId, kind: { not: 'ANNOUNCEMENT' }, scrapeStatus: 'COMPLETED', sourcePath: { not: null }, sourceHash: { not: null }, ...(chapterIds?.length ? { id: { in: chapterIds } } : {}) },
     include: { encyclopediaScan: true }, orderBy: { position: 'asc' }
   })
+  const localized=options.language && options.bookLanguage && options.language!==options.bookLanguage
+    ? new Map(availableLabels(novelId,languageCode(options.language),Number.MAX_SAFE_INTEGER).map(l=>[l.chapterId,l.sourceHash])) : null
   let queued = 0
   for (const chapter of chapters) {
-    if (dictionaryScanCurrent(chapter, options.upgradeIdentity)) continue
+    if (dictionaryScanCurrent(chapter, options.upgradeIdentity) &&
+        (!options.sourceIdentity || (chapter.encyclopediaScan?.identityVersion || 0) >= 3) &&
+        (!localized || localized.get(chapter.id)===chapter.sourceHash)) continue
     // Automatic prerequisites must not repeatedly consume quota retrying failed scans.
     if (options.retryFailed === false && chapter.encyclopediaScan?.status === 'FAILED' && chapter.encyclopediaScan.sourceHash === chapter.sourceHash) continue
     const created = await prisma.$transaction(async tx => {
@@ -51,14 +57,35 @@ export async function ensureNovelDictionaryReady(novelId: string, chapterIds?: s
 
 export async function nextDictionaryReadyJob(scope: Prisma.ScrapeJobWhereInput) {
   const blockedNovels: string[] = []
+  const waitingSkins:string[]=[]
   const scanning = await prisma.scrapeJob.findMany({ where: { type: 'EXTRACT_ENTITIES', status: { in: ['RUNNING', 'CANCEL_REQUESTED'] } }, select: { novelId: true }, distinct: ['novelId'] })
   const scanningNovels = scanning.map(job => job.novelId).filter((id): id is string => Boolean(id))
   while (true) {
     const candidate = await prisma.scrapeJob.findFirst({
-      where: { AND: [scope, { status: 'PENDING' }, { NOT: { type: { in: DICTIONARY_DEPENDENTS }, novelId: { in: blockedNovels } } }, { NOT: { type: 'EXTRACT_ENTITIES', novelId: { in: scanningNovels } } }] },
+      where: { AND: [scope, { status:'PENDING',id:{notIn:waitingSkins} }, { NOT: { type: { in: DICTIONARY_DEPENDENTS }, novelId: { in: blockedNovels } } }, { NOT: { type: 'EXTRACT_ENTITIES', novelId: { in: scanningNovels } } }] },
       orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }]
     })
     if (!candidate) return null
+    // Different people can render in parallel. Later outfits in the same
+    // batch need the approved first face, even when jobs share a timestamp.
+    if (candidate.type==='GENERATE_CHARACTER_IMAGE' && candidate.payload) {
+      let skinId=candidate.payload
+      if(skinId.startsWith('{')) {
+        try {
+          const edit=JSON.parse(skinId)
+          skinId=edit.redesignSkin || edit.portraitFromSkin
+        } catch { return candidate }
+        if (typeof skinId!=='string' || !skinId) return candidate
+      }
+      const [prior]=await prisma.$queryRaw<{id:string}[]>`
+        SELECT j.id FROM CharacterSkin k
+        JOIN CharacterSkin p ON p.profileId=k.profileId AND p.introducedAtPosition<k.introducedAtPosition
+        JOIN ScrapeJob j ON j.type='GENERATE_CHARACTER_IMAGE' AND j.novelId=${candidate.novelId}
+        WHERE k.id=${skinId} AND j.status IN ('PENDING','RUNNING','CANCEL_REQUESTED')
+        AND p.id=CASE WHEN json_valid(j.payload) THEN coalesce(json_extract(j.payload,'$.redesignSkin'),
+          json_extract(j.payload,'$.portraitFromSkin'),j.payload) ELSE j.payload END LIMIT 1`
+      if (prior) {waitingSkins.push(candidate.id);continue}
+    }
     // Downloads may finish out of order. The dictionary processor requires chapter order.
     if (candidate.type === 'EXTRACT_ENTITIES' && candidate.novelId && candidate.payload) {
       const [first] = await prisma.$queryRaw<ScrapeJob[]>`

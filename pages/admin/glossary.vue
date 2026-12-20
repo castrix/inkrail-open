@@ -23,7 +23,7 @@ async function save() {
   <div class="glossary-page mx-auto max-w-5xl px-5 py-10 md:py-14">
     <NuxtLink to="/admin" class="text-sm text-muted"><ActionIcon name="back" /> Workspace</NuxtLink>
     <h1 class="mt-3 font-serif text-4xl font-semibold">Translation glossary</h1>
-    <p class="mt-3 text-sm text-muted">Locked terms are passed to every Codex CLI translation for this novel.</p>
+    <p class="mt-3 text-sm text-muted">Every translation of this novel uses the locked terms.</p>
     <p v-if="libraryError" role="alert">Could not load novels. <button class="text-gold" @click="retryLibrary()">Retry</button></p>
     <LoadingSkeleton v-else-if="!library" class="mt-5" label="Loading novels" />
     <select v-else aria-label="Novel glossary" v-model="selectedNovelId" class="field mt-7 max-w-md"><option disabled value="">Choose a novel</option><option v-for="item in library" :key="item.id" :value="item.id">{{ item.titleOriginal }}</option></select>
@@ -40,7 +40,7 @@ async function save() {
       <div class="surface overflow-hidden rounded-2xl"><div class="grid gap-3 p-4"><input v-model="query" type="search" class="field" aria-label="Find glossary term" placeholder="Find a term…" /><select v-model="sort" aria-label="Sort glossary" class="field"><option value="source">Source text A–Z</option><option value="translation">Translation A–Z</option><option value="category">Category</option></select><p v-if="!pending && !error && !terms.length && query" role="status">No matching terms.</p></div>
         <LoadingSkeleton v-if="pending" label="Loading glossary terms" />
         <p v-else-if="error" role="alert" class="p-4">Could not load terms. <button class="text-gold" @click="refresh()">Retry</button></p>
-        <div v-else-if="!novel?.glossaryTerms.length" class="p-10 text-center text-sm text-muted">No glossary terms yet. Codex can suggest new unlocked terms as it translates.</div>
+        <div v-else-if="!novel?.glossaryTerms.length" class="p-10 text-center text-sm text-muted">No glossary terms yet. The translation agent can suggest new terms as it translates.</div>
         <div v-for="term in terms" :key="term.id" class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-3 break-words border-b border-white/8 px-5 py-4 last:border-0">
           <div><div class="font-serif text-lg">{{ term.source }}</div><div class="mt-1 text-xs text-muted">{{ term.category.replaceAll('_', ' ') }}</div></div><div class="self-center text-muted">→</div><div><div>{{ term.translation }}</div><div class="mt-1 text-xs" :class="term.locked ? 'text-gold' : 'text-muted'">{{ term.locked ? 'Locked' : 'Suggested' }} · v{{ term.version }}</div><button type="button" class="btn btn-quiet mt-2" @click="editTerm(term)">Edit</button></div>
         </div>

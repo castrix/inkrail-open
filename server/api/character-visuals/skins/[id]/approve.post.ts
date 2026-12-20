@@ -1,8 +1,9 @@
 import prisma from '~/server/lib/prisma'
+import { skinForReader } from '~/server/services/dictionary/skin-evidence'
 
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')!
-  const skin = await prisma.characterSkin.findUnique({ where: { id } })
+  const skin = await skinForReader(id)
   if (!skin?.imagePath) throw createError({ statusCode: 404, statusMessage: 'Generated skin not found' })
   await prisma.$transaction([
     prisma.characterSkin.updateMany({ where: { profileId: skin.profileId }, data: { isDefault: false } }),

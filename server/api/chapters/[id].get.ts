@@ -4,6 +4,8 @@ import { recoverMissing } from '~/server/services/cloud-fallback'
 import { markdownParagraphs } from '~/shared/utils/chapter-markdown'
 import { deliveryFor, deliveryUrl } from '~/server/services/cloud-delivery'
 import { readerDictionary } from '~/server/services/reader-dictionary'
+import { targetFor } from '~/server/services/dictionary/language'
+import { localizeChapterTitles } from '~/server/services/dictionary/store'
 
 async function readChapter(path: string) {
   try { return await readUtf8(path) }
@@ -21,7 +23,10 @@ export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')!
   const chapter = await prisma.chapter.findUnique({ where: { id }, include: { novel: true, translations: true, encyclopediaScan: true } })
   if (!chapter) throw createError({ statusCode: 404, statusMessage: 'Chapter not found' })
-  const statusRecord = chapter.translations.find(item => item.targetLanguage === chapter.novel.targetLanguage)
+  const language=targetFor(chapter.novel.targetLanguage)
+  const alternate=language!==chapter.novel.targetLanguage
+  const statusRecord = chapter.translations.find(item => item.targetLanguage === language)
+  chapter.novel.targetLanguage=language
   const translation = statusRecord && ['APPROVED', 'TRANSLATED', 'NEEDS_REVIEW'].includes(statusRecord.status) && statusRecord.outputPath ? statusRecord : null
   const delivery = await deliveryFor(event)
   const [sourceUrl, translationUrl] = await Promise.all([
@@ -29,7 +34,8 @@ export default defineEventHandler(async (event) => {
     translation?.outputPath ? deliveryUrl(delivery, translation.outputPath) : null
   ])
   const cdn = Boolean(sourceUrl || translationUrl)
-  if (cdn || getQuery(event).local) setHeader(event, 'cache-control', 'private, no-store')
+  // The embedded dictionary can change with reading progress, including rewinds.
+  setHeader(event, 'cache-control', 'private, no-store')
   // A matching local copy lets CDN readers get just the dictionary for this
   // chapter. Cloud-only books retain all prior names if the host has no text.
   const reader = getQuery(event).reader === '1'
@@ -45,6 +51,7 @@ export default defineEventHandler(async (event) => {
     prisma.scrapeJob.findFirst({ where: { type: 'TRANSLATE_CHAPTER', payload: chapter.id, status: { in: ['PENDING', 'RUNNING', 'CANCEL_REQUESTED'] } }, orderBy: { createdAt: 'desc' }, select: { id: true, status: true, priority: true } }),
     readerDictionary(chapter, reader && hasTexts ? [sourceText, translatedText].join('\n') : null)
   ])
+  if (alternate) localizeChapterTitles(language,[chapter,previous,next])
   return {
     chapter, provider: cdn ? delivery.provider : null, sourceUrl, translationUrl, source: markdownParagraphs(sourceUrl ? null : sourceText), translation: markdownParagraphs(translationUrl ? null : translatedText), entities,
     dictionary: { entryCount, status: chapter.encyclopediaScan?.status || 'NOT_STARTED', error: chapter.encyclopediaScan?.error || null },

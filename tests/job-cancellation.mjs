@@ -69,7 +69,7 @@ test('Worker cancellation protects related state and honors active requests',asy
       await cancel('scan1')
       await wait(810)
       assert.equal(signal.aborted,false)
-      return {text:JSON.stringify({chapters:[1,2,3].map(n=>({chapterId:'ch'+n,entities:[]}))})}
+      return {text:JSON.stringify({chapters:[1,2,3].map(n=>({chapterId:'ch'+n,entities:[],world:{setting:'',attire:'',quote:''}}))})}
     }
     await processEncyclopediaJob('scan1')
     assert.deepEqual(await Promise.all([1,2,3].map(n=>status('scan'+n))),['CANCELED','COMPLETED','COMPLETED'])

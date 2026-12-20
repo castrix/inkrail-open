@@ -17,7 +17,7 @@ withDefaults(defineProps<{
           <div class="sk-lines"><i class="sk-heading" /><i class="sk-medium" /><i class="sk-short" /><i class="sk-medium" /></div>
         </div>
         <div v-if="titleKind !== 'source'" class="sk-actions"><i /><i /><i v-if="titleKind === 'novel'" /></div>
-        <div class="sk-lines sk-synopsis"><i /><i class="sk-medium" /><i /></div>
+        <div class="sk-lines sk-synopsis"><i /><i class="sk-medium" /><i v-if="titleKind!=='novel'"/></div>
         <div class="sk-tags"><i v-for="tag in 5" :key="tag" /></div>
         <i class="sk-primary" />
       </div>
@@ -75,6 +75,8 @@ i { display:block; height:.72rem; background:currentColor; border-radius:5px; op
 .sk-panel .sk-actions i { flex:0 0 auto; }
 .sk-panel .sk-actions i:first-child { width:7.7rem; }
 .manga .sk-actions i { width:9.5rem; }
+.sk-panel.novel .sk-synopsis { min-height:2.8rem; gap:0; }
+.sk-panel.novel .sk-synopsis i:last-child { margin:0; width:72%; }
 .sk-panel.novel .sk-actions { display:grid; grid-template-columns:1.16fr .92fr 1.1fr; max-width:19.375rem; }
 .sk-panel.novel .sk-actions i { width:100%; }
 .sk-identity { margin-bottom:1.6px; }

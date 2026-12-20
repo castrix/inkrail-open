@@ -1,5 +1,5 @@
 import { deliveryFor, deliveryUrl, redirectDownload } from './cloud-delivery'
-import { createHash } from 'node:crypto'
+import { extractedMediaPath } from './archive-cache-paths'
 import { spawn } from 'node:child_process'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { createInflateRaw } from 'node:zlib'
@@ -7,7 +7,7 @@ import { Readable } from 'node:stream'
 import { currentMount } from './cloud-setup-state'
 import { memberFor } from './cloud-archive'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
-import { extname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createError, getHeader, sendStream, setHeader, setResponseStatus, type H3Event } from 'h3'
@@ -20,8 +20,7 @@ export async function playableMediaPath(stored: string) {
   const reference = storedMediaReference(stored)
   if (!reference.archived) return reference.path
   const archive = await stat(reference.path)
-  const identity = createHash('sha256').update(`${stored}:${archive.size}:${archive.mtimeMs}`).digest('hex')
-  const path = resolve(dataRoot(), 'archives', 'media-cache', `${identity}${extname(reference.entry).toLowerCase()}`)
+  const path = extractedMediaPath(stored, archive, reference.entry)
   if (await stat(path).then(() => true, () => false)) return path
   if (preparing.has(path)) return preparing.get(path)!
   const task = (async () => {

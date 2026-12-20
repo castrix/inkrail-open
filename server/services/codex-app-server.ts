@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline'
 import { basename } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { retryAfterMilliseconds } from '../utils/source-rate-limit'
+import { providerFailure } from './ai/errors'
 
 type Pending = { resolve: (value: any) => void, reject: (error: Error) => void, timer: ReturnType<typeof setTimeout> }
 type Timing = { startupMs?: number, threadStartMs?: number, turnAckMs?: number, turnStartedAt?: number, firstOutputAt?: number, firstOutputKind?: string, turnCompletedAt?: number, cleanupMs?: number, threadId?: string }
@@ -17,7 +18,7 @@ function rateLimitDelay(error: unknown, retry: number) {
   return Math.max(backoff, hint ? retryAfterMilliseconds(hint.trim()) : 0)
 }
 
-type Active = { onProgress: () => void, threadId: string, turnId?: string, text: string, timing: Timing, resolve: (text: string) => void, reject: (error: Error) => void }
+type Active = { onProgress: () => void, threadId: string, turnId?: string, text: string, tokens?: number, timing: Timing, resolve: (text: string) => void, reject: (error: Error) => void }
 export interface CodexRunOptions {
   cwd: string
   prompt: string
@@ -26,8 +27,12 @@ export interface CodexRunOptions {
   idleTimeoutMs?: number
   outputSchema?: unknown
   referenceImage?: string | null
+  reviewImages?: string[]
   sandbox?: 'read-only' | 'workspace-write'
   signal?: AbortSignal
+  // Inkrail Router can immediately use another provider for this request.
+  allowFallback?: boolean
+  checkAccount?: boolean
 }
 
 // One instance per Node worker. Calls are serialized; every call starts a new thread.
@@ -41,16 +46,45 @@ export class CodexAppServer {
   private stderr = ''
   private retryAt = 0
   private cooldown?: AbortController
+  private loginFinished?: (id: string, success: boolean) => void
 
-  constructor(private options: { executable?: string, args?: string[], requestTimeoutMs?: number, turnTimeoutMs?: number } = {}) {}
+  constructor(private options: { executable?: string, args?: string[], requestTimeoutMs?: number, turnTimeoutMs?: number,
+    cwd?:string, env?:NodeJS.ProcessEnv, ori?:boolean } = {}) {}
 
   get pid() { return this.child?.pid }
+
+  async signedIn() {
+    await this.start()
+    const result = await this.request('account/read', { refreshToken: false })
+    return !!result.account || result.requiresOpenaiAuth === false
+  }
+
+  async rateLimits() {
+    await this.start()
+    return this.request('account/rateLimits/read', {})
+  }
+
+  async models(): Promise<{ id: string, displayName: string }[]> {
+    await this.start()
+    const result = await this.request('model/list', { limit: 100 })
+    return result.data
+  }
+
+  async startLogin(finished: (id: string, success: boolean) => void) {
+    await this.start()
+    this.loginFinished = finished
+    return this.request('account/login/start', { type: 'chatgptDeviceCode' })
+  }
+
+  async cancelLogin(loginId: string) {
+    if (this.child) await this.request('account/login/cancel', { loginId })
+  }
 
   start(): Promise<void> {
     if (this.ready) return this.ready
     const child = spawn(this.options.executable || process.env.CODEX_EXECUTABLE || (process.platform === 'win32' ? 'codex.exe' : 'codex'),
       this.options.args || ['app-server', '--listen', 'stdio://', '-c', 'memories.use_memories=false', '-c', 'memories.generate_memories=false'],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd:this.options.cwd, env:this.options.env })
     this.child = child
     this.stderr = ''
     child.stderr.setEncoding('utf8')
@@ -58,7 +92,12 @@ export class CodexAppServer {
     const lines = createInterface({ input: child.stdout })
     lines.on('line', line => {
       if (this.child !== child) return
-      try { this.receive(JSON.parse(line)) } catch { this.fail(new Error('Invalid JSON from Codex app-server')) }
+      try { this.receive(JSON.parse(line)) } catch {
+        if (this.options.ori) {
+          const reason = providerFailure(this.stderr)
+          this.fail(reason.issue==='request' ? new Error('Ori app-server is not connected') : reason)
+        } else this.fail(new Error('Invalid JSON from Codex app-server'))
+      }
     })
     child.on('error', error => { if (this.child === child) this.fail(error) })
     child.stdin.on('error', error => { if (this.child === child) this.fail(error) })
@@ -101,8 +140,12 @@ export class CodexAppServer {
       message.error ? pending.reject(new Error(message.error.message || 'Codex request failed')) : pending.resolve(message.result)
       return
     }
-    const active = this.active
     const params = message.params
+    if (message.method === 'account/login/completed') {
+      this.loginFinished?.(params.loginId, params.success === true)
+      return
+    }
+    const active = this.active
     if (!active || params?.threadId !== active.threadId) return
     const modelOutput = ['item/agentMessage/delta', 'item/reasoning/textDelta', 'item/reasoning/summaryTextDelta'].includes(message.method)
       || (['item/started', 'item/completed'].includes(message.method) && ['agentMessage', 'reasoning', 'commandExecution', 'mcpToolCall', 'fileChange', 'webSearch', 'imageGeneration'].includes(params.item?.type))
@@ -112,12 +155,21 @@ export class CodexAppServer {
       active.timing.firstOutputKind = params.item?.type || message.method
     }
     if (message.method === 'turn/started') active.turnId = params.turn.id
+    if (message.method === 'thread/tokenUsage/updated' && (!active.turnId || active.turnId === params.turnId)) {
+      const total = params.tokenUsage?.total?.totalTokens
+      if (Number.isSafeInteger(total) && total >= 0) active.tokens = total
+    }
     if (message.method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.phase !== 'commentary') active.text = params.item.text
     if (message.method === 'turn/completed') {
       if (active.turnId && params.turn.id !== active.turnId) return
       active.timing.turnCompletedAt = performance.now()
       if (params.turn.status === 'completed') active.resolve(active.text)
-      else active.reject(new Error(params.turn.error?.message || `Codex turn ${params.turn.status}`))
+      else {
+        const error = params.turn.error
+        const reason = error?.codexErrorInfo
+        const code = typeof reason === 'string' ? reason : Object.keys(reason || {})[0]
+        active.reject(new Error([code, error?.message || 'Codex turn ' + params.turn.status].filter(Boolean).join(' ')))
+      }
     }
   }
 
@@ -157,7 +209,7 @@ export class CodexAppServer {
     }
   }
 
-  run(options: CodexRunOptions): Promise<{ text: string, threadId: string, pid: number | undefined }> {
+  run(options: CodexRunOptions): Promise<{ text: string, threadId: string, pid: number | undefined, model?: string, tokens?: number }> {
     const queuedAt = performance.now()
     const result = this.queue.then(async () => {
       const startedAt = performance.now()
@@ -168,6 +220,7 @@ export class CodexAppServer {
       let rateRetries = 0
       try {
         for (;;) {
+          if (options.allowFallback && this.retryAt > Date.now()) throw new Error('Codex rate limit cooldown')
           await this.waitForCooldown(options.signal)
           timing = {}
           try {
@@ -176,7 +229,10 @@ export class CodexAppServer {
             status = 'completed'
             return result
           } catch (error) {
-            if (options.signal?.aborted) throw error
+            // A later device sign-in runs in the host process. Reload the
+            // account from disk on this worker's next attempt.
+            if (options.checkAccount && providerFailure(error).issue === 'auth') this.close()
+            if (options.signal?.aborted || options.allowFallback) throw error
             if (error instanceof IdleTurnError && !idleRetried) {
               idleRetried = true
               console.warn('[codex] Retrying stalled job', basename(options.cwd))
@@ -220,13 +276,19 @@ export class CodexAppServer {
     const startupAt = performance.now()
     await this.start()
     timing.startupMs = Math.round(performance.now() - startupAt)
+    if (options.checkAccount && !await this.signedIn()) throw new Error('Codex is not signed in')
     options.signal?.throwIfAborted()
     const threadStartedAt = performance.now()
-    const { thread } = await this.request('thread/start', {
+    const { thread, model, modelProvider } = await this.request('thread/start', {
       cwd: options.cwd, ephemeral: true, approvalPolicy: 'never', sandbox: options.sandbox || 'read-only',
       ...(options.model ? { model: options.model } : {}),
-      config: { 'memories.use_memories': false, 'memories.generate_memories': false }
+      config: { 'memories.use_memories': false, 'memories.generate_memories': false,
+        ...(this.options.ori ? { 'features.shell_tool':false, 'web_search':'disabled', 'mcp_servers':{} } : {}) }
     })
+    if (this.options.ori && !/openrouter|^ori(?:$|[-_])/i.test(thread?.modelProvider || modelProvider || '')) {
+      this.close()
+      throw new Error('Ori model provider unavailable')
+    }
     timing.threadStartMs = Math.round(performance.now() - threadStartedAt)
     timing.threadId = thread.id
     const pid = this.pid
@@ -258,7 +320,9 @@ export class CodexAppServer {
       timing.turnStartedAt = performance.now()
       const result = await this.request('turn/start', {
         threadId: thread.id,
-        input: [{ type: 'text', text: options.prompt }, ...(options.referenceImage ? [{ type: 'localImage', path: options.referenceImage }] : [])],
+        input: [{ type: 'text', text: options.prompt },
+          ...(options.referenceImage ? [{ type: 'localImage', path: options.referenceImage }] : []),
+          ...(options.reviewImages || []).map(path=>({type:'localImage',path}))],
         ...(options.effort ? { effort: options.effort } : {}),
         ...(options.outputSchema ? { outputSchema: options.outputSchema } : {})
       })
@@ -268,7 +332,7 @@ export class CodexAppServer {
       if (options.signal?.aborted) interrupt()
       const text = await completion
       options.signal?.throwIfAborted()
-      return { text, threadId: thread.id, pid }
+      return { text, threadId: thread.id, pid, model: model || options.model, tokens:this.active?.tokens }
     } finally {
       const cleanupAt = performance.now()
       clearTimeout(timer)

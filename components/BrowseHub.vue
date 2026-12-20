@@ -28,8 +28,8 @@ function clearRepository() {
 const searchField = ref<HTMLInputElement>()
 const filters = ref(false), languages = ref(false)
 const format = useState('browse-format', () => 'all')
-const formats = computed(() => summary.value?.sources.some(item => item.mediaType === 'FORUM') || format.value === 'FORUM'
-  ? ['all', 'NOVEL', 'MANGA', 'FORUM'] : ['all', 'NOVEL', 'MANGA'])
+const formats = computed(() => ['all', 'NOVEL', 'MANGA', ...['FORUM', 'REELS'].filter(type =>
+  format.value === type || summary.value?.sources.some(item => item.mediaType === type && allowed(item)))])
 const catalog = shallowRef<BrowseCatalog>()
 const availableRows = shallowRef<BrowseItem[]>([])
 const loading = ref(props.tab === 'extensions'), catalogError = ref('')
@@ -277,7 +277,7 @@ async function updateAll() {
     <BrowseLanguages v-if="languages" :languages="choices" :selected="options.languages" :pending="loading && !catalog" @apply="applyLanguages" @close="languages = false" />
     <AppDialog v-if="filters" class="browse-dialog" title="Source filters" @close="filters = false">
       <div class="browse-types">
-        <button v-for="type in formats" :key="type" :aria-pressed="format === type" @click="format = type">{{ type === 'all' ? 'All' : type === 'NOVEL' ? 'Novels' : type === 'FORUM' ? 'Forums' : 'Manga' }}</button>
+        <button v-for="type in formats" :key="type" :aria-pressed="format === type" @click="format = type">{{ type === 'all' ? 'All' : type === 'NOVEL' ? 'Novels' : type === 'FORUM' ? 'Forums' : type === 'REELS' ? 'Reels' : 'Manga' }}</button>
       </div>
       <label class="language-row"><span>Show adult sources</span><input v-model="adult" type="checkbox" role="switch" /></label>
       <div class="dialog-actions"><button class="browse-link" @click="filters = false">Done</button></div>

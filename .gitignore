@@ -18,3 +18,4 @@ dist/
 InkrailOpen.exe
 .runtime/
 *.figcraft
+.venv-social/

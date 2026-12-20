@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, provide, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { forumGuidance, type ForumManifest, type ForumTarget, type ForumPart, type ForumMedia, type ForumStatus, type ForumResponse, type ThreadPage } from '~/shared/utils/forum'
-import { pageScroller, pageScrollTop } from '~/shared/utils/page-scroll'
+import { jumpToBottom, pageScroller, pageScrollTop } from '~/shared/utils/page-scroll'
 import { forumReader, type ElementPart, type Photo } from '~/utils/forum-media'
+import { forumArchiveKey } from '~/composables/useForumArchive'
 
 const props = defineProps<{manifest:ForumManifest; target:ForumTarget; initialTitle?:string; returnLabel:string}>()
 type Problem = Exclude<ForumStatus,'ok'> | 'owner'
-const emit = defineEmits<{back:[]; open:[to:ForumTarget, replace?:boolean]; read:[id:string]; expired:[problem:Problem]}>()
+const emit = defineEmits<{back:[]; open:[to:ForumTarget, replace?:boolean]; read:[id:string]; expired:[problem:Problem]; connected:[]}>()
 const route = useRoute()
 const thread = shallowRef<ThreadPage>(), busy = ref(false), problem = ref<Problem>()
+const archive=useForumArchive(props.manifest,thread)
+const {notice:archiveNotice,saved:archiveCount,slug:archiveSlug,busy:archiving}=archive
+provide(forumArchiveKey,archive)
 const focus = ref(''), jump = ref(false), number = ref(1), jumpInput = ref<HTMLInputElement>()
 const mode = ref<'posts'|'media'>('posts')
 const filters = ['All','Images','Video'] as const
@@ -16,6 +20,7 @@ const filter = ref<typeof filters[number]>('All')
 const revealed = shallowReactive(new Set<ElementPart>())
 const previews = shallowReactive(new Map<string,ForumMedia[]>())
 const viewer = ref(-1), postScroll = ref(0)
+const paging = ref<HTMLElement>()
 const origin = computed(() => new URL(props.manifest.baseUrl).origin)
 const outside = computed(() => {
   const current = thread.value
@@ -31,8 +36,8 @@ const collection = computed(() => {
       if (part.kind === 'element') {
         if (part.format === 'spoiler' && !revealed.has(part)) spoilers.push(part)
         else flatten(part.children)
-      } else if (part.kind==='share' && previews.has(part.token)) {
-        items.push(...previews.get(part.token)!)
+      } else if (part.kind==='share' && previews.has(part.token) && !part.service) {
+        flatten(previews.get(part.token)!)
       } else if ('token' in part || part.kind === 'embed') items.push(part)
     }
   }
@@ -40,7 +45,7 @@ const collection = computed(() => {
   return {items, spoilers}
 })
 const images = computed(() => collection.value.items.filter((item): item is Photo => item.kind==='image'))
-const videos = computed(() => collection.value.items.filter(item=>item.kind==='video' || item.kind==='embed'))
+const videos = computed(() => collection.value.items.filter(item=>item.kind==='video' || item.kind==='embed' || (item.kind==='share' && item.service)))
 const counts = computed(() => ({All:collection.value.items.length,Images:images.value.length,Video:videos.value.length}))
 const playback = computed(() => filter.value==='Video' ? videos.value :
   filter.value==='Images' ? [] : collection.value.items.filter(item=>item.kind!=='image'))
@@ -128,6 +133,8 @@ async function load(refresh = false) {
     const page = result.thread
     if (!page || page.id!==props.target.id) {problem.value='invalid_response';return}
     thread.value = page
+    archive.reset(result.collection)
+    emit('connected')
     previews.clear()
     revealed.clear()
     if (page.page === page.pages) emit('read',page.id)
@@ -158,14 +165,18 @@ onBeforeUnmount(() => current?.abort())
 
 <template>
   <section class="thread-reader" aria-label="Thread reader" :aria-busy="busy">
+    <TitleNotice v-model="archiveNotice" />
     <nav class="reader-nav" aria-label="Thread navigation">
-      <button class="return" :aria-label="'Back to '+returnLabel" @click="emit('back')"><ActionIcon name="back" />{{ returnLabel }}</button>
+      <button class="return" :aria-label="'Back to '+returnLabel" @click="emit('back')"><ActionIcon name="back" /><span>{{ returnLabel }}</span></button>
       <template v-if="thread">
         <button aria-label="Previous page" :disabled="busy || thread.page<=1" @click="go(thread.page-1)"><ActionIcon name="back" /></button>
         <button class="page" aria-label="Jump to page" :disabled="busy" @click="pagePicker">
           <span>{{ thread.page }}</span><span>/</span>{{ thread.pages }}<ActionIcon name="down" />
         </button>
         <button aria-label="Next page" :disabled="busy || thread.page>=thread.pages" @click="go(thread.page+1)"><ActionIcon name="next" /></button>
+        <button type="button" class="jump-bottom" aria-label="Jump to bottom" title="Jump to bottom" :disabled="busy" @click="jumpToBottom(paging)">
+          <ActionIcon name="last" class="rotate-90" />
+        </button>
       </template>
       <span v-else-if="busy" class="ghost pager" />
       <button class="refresh" aria-label="Refresh thread" :disabled="busy" @click="load(true)">
@@ -177,8 +188,10 @@ onBeforeUnmount(() => current?.abort())
       <h2>{{ account ? 'Check your session' : 'Couldn’t load this page' }}</h2>
       <p>{{ forumGuidance[problem] }}</p>
       <NuxtLink v-if="problem==='owner'" class="btn btn-primary" :to="{path:'/login',query:{returnTo:route.fullPath}}">Unlock Inkrail</NuxtLink>
+      <ForumSessionAction v-else-if="problem==='verification'" :source="manifest.id" @ready="load(!!thread)" />
       <NuxtLink v-else-if="account" class="btn btn-primary" :to="{path:'/extension-settings',query:{source:manifest.id,from:'sources'}}">Source settings</NuxtLink>
       <button v-else class="btn btn-quiet" :disabled="busy" @click="load(!!thread)">Retry</button>
+      <ForumSessionAction v-if="problem==='unavailable'" :source="manifest.id" unavailable @ready="load(!!thread)" />
       <a v-if="!account" :href="outside" target="_blank" rel="noopener noreferrer">Open on {{ manifest.name }} <ActionIcon name="external" /></a>
     </div>
     <template v-if="thread || busy">
@@ -186,6 +199,11 @@ onBeforeUnmount(() => current?.abort())
         <div class="topic">
           <span v-if="thread?.prefix" class="prefix">{{ thread.prefix }}</span>
           <span>{{ thread?.forum || manifest.name }}</span>
+          <NuxtLink v-if="thread" class="archive-link" :to="archiveSlug?'/manga/'+archiveSlug:'/sources/archive'" :prefetch="false"
+            :aria-label="archiveSlug?'Open saved thread in library':'Archive Collection'">
+            <ActionIcon :name="archiveSlug?'library':archiving?'clock':'folder'" />
+            {{ archiveCount ? archiveCount+' saved' : archiving ? 'Queued' : 'Archives' }}
+          </NuxtLink>
           <a v-if="thread" :href="outside" target="_blank" rel="noopener noreferrer" :aria-label="'Open on '+manifest.name"><ActionIcon name="external" /></a>
         </div>
         <h1 v-if="thread?.title || initialTitle" class="font-serif" dir="auto">{{ thread?.title || initialTitle }}</h1>
@@ -249,7 +267,7 @@ onBeforeUnmount(() => current?.abort())
         </div>
         <ForumMediaItem v-for="(item,i) in playback" :key="mediaKey(item,i)" :item="item" />
       </section>
-      <footer class="paging">
+      <footer ref="paging" class="paging" role="group" tabindex="-1" aria-label="Thread page actions">
         <button v-if="thread.page>1" class="btn btn-quiet" :disabled="busy" @click="go(thread.page-1)"><ActionIcon name="back" /> Previous</button>
         <button v-if="thread.page<thread.pages" class="btn btn-primary" :disabled="busy" @click="go(thread.page+1)">Next page <ActionIcon name="next" /></button>
         <button v-else class="btn btn-quiet" @click="scroll(0)">Back to top <ActionIcon class="up" name="down" /></button>
@@ -279,6 +297,9 @@ onBeforeUnmount(() => current?.abort())
 .reader-nav button:active,.topic a:active { background:var(--accent-soft); }
 .reader-nav svg,.topic svg { width:19px; height:19px; }
 .reader-nav .return { justify-content:flex-start; padding-right:.4rem; margin-right:auto; color:var(--accent); gap:2px; font-weight:580; }
+.reader-nav .return span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.reader-nav .jump-bottom { color:var(--accent); min-width:44px; min-height:44px; }
+@media (hover:hover) { .reader-nav .jump-bottom:enabled:hover { background:var(--accent-soft); } }
 .reader-nav .page { padding:0 .68rem; gap:5px; background:var(--panel-soft); min-height:34px; border-radius:99px; color:var(--muted); font-size:.82rem; font-variant-numeric:tabular-nums; }
 .page span:first-child { color:var(--text); font-weight:700; }
 .page svg { width:15px; }
@@ -286,6 +307,8 @@ onBeforeUnmount(() => current?.abort())
 .intro { padding:.3rem .12rem .9rem; }
 .topic { gap:7px; min-height:41px; color:var(--accent); font-weight:580; font-size:.8rem; }
 .topic a { margin-left:auto; margin-right:-.35rem; color:var(--muted); }
+.topic .archive-link { flex:none; gap:.32rem; color:var(--accent); font-size:.76rem; padding:0 .28rem; touch-action:manipulation; }
+.topic .archive-link + a { margin-left:0; flex:none; }
 .topic svg { width:16px; height:16px; }
 .topic span,.author p span,.author b { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .prefix,.new { line-height:1.45; font-size:.7rem; border-radius:.36rem; color:var(--accent); background:var(--accent-soft); padding:2px 7px; }
@@ -355,6 +378,10 @@ article.highlight .avatar { outline:2px solid var(--accent); outline-offset:2px;
   .reader-nav .return { font-size:.8rem; padding-right:.2rem; }
   .reader-nav svg { width:16px; }
   .reader-nav .page svg { display:none; }
+}
+@media (max-width:350px) {
+  .reader-nav .return { justify-content:center; padding:0; min-width:44px; }
+  .reader-nav .return span { display:none; }
 }
 @media (min-width:960px) { .reader-nav { top:64px; } article { scroll-margin-top:123px; } }
 @media (prefers-reduced-motion:no-preference) {

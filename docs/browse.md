@@ -32,6 +32,34 @@ Use the pin to keep a source near the top. The repository badge and language dis
 
 Open a source and use its supported filters, list or grid view. Some sources accept a book URL in the search field. **Search** in the main navigation looks across eligible sources and the local library. An author or tag on a library title starts a global search. In a source it uses that source’s supported search options.
 
+## Explore reels
+
+Open a **Reels** source to browse the thumbnail grid. Pick a clip to start watching or tap **Reels** to resume the last position in that grid. Tap the grid icon to return. Swipe up or down to switch clips. Tap the video to hide or show the controls. Use the play button to pause and drag the timeline to seek.
+
+Tap **AUTO** in the side controls or press **R** to toggle **Auto Flip**. It starts off and this browser remembers your choice. With Auto Flip on, wide videos turn 90° when the screen is upright, both in and out of fullscreen. Vertical and square videos, captions and controls stay upright. Swipe up as usual for the next clip.
+
+Search for a phrase, a tag or an @username. Use **+** on several tags to find clips matching all of them. **Creators** and **Niches** open their own feeds. Filters let you change the order and narrow results by audio, duration, orientation and verified creators. Sources with a **Blocked tags** setting apply that list to discovery and search.
+
+### Block a user
+
+Tap the person with a crossed circle on the video, check the @username and choose **Block user**. Inkrail hides that creator’s clips and search suggestions for this source on all connected devices. Your bookmarks, downloads and account on the original site stay unchanged.
+
+Tap the same icon at the top of **Explore** to open **Blocked users**. Enter a username to block it, or tap **Unblock** beside an existing entry.
+
+Press and hold a tag in Explore, search, filters or the player to open its actions. On desktop you can also right-click. **Add to search** combines it with the current search or adds it to the open draft. **Search** starts a search for that tag alone and keeps your filters and sort order. **Blacklist** hides the tag and its clips for this source across Inkrail devices. Open **Blocked users → Tags** to undo it. The source's default exclusions stay in place.
+
+Swipe the tag rows sideways to see more. Tap a tag in Explore to add or remove it. Sorting and filters keep the current search. **Back** restores the previous combination. If a creator or niche has different sort choices, Inkrail uses a supported order.
+
+In both the source feed and saved Reels, the player preloads up to two previous and two upcoming videos after playback starts. Auto Flip prepares each video's orientation before you swipe. Data Saver limits loading to the current video.
+
+### Manage saved Reels
+
+Open a creator in **Library** to see the saved grid. Tap a thumbnail to play it or **Reels** to resume. The grid button in the player returns to the same collection. **Downloaded** shows only clips stored in Inkrail.
+
+The grid with a play symbol at the top filters the collection to downloaded clips. Tap the download arrow on a tile or beside the video to store a clip in Inkrail. Its icon becomes a highlighted bin with a down arrow. Tap it to delete the download and keep the bookmark, description and tags. Playback and the grid preview use the local file while it is stored. The **MP4** link saves a separate copy to your device.
+
+Tap the bookmark to save a clip. A filled bookmark means the clip is saved. Tap it again to remove that clip and its files after confirmation. Tap the library name beside the creator to open their saved grid. For multiple clips, tap **Manage**, select the clips and choose **Download**, **Delete downloads** or **Remove**. The creator stays in your library.
+
 ## Update or disconnect
 
 Select **Update** beside a repository to refresh its catalog. Apply package updates in **Browse → Extensions**. **Delete** disconnects the catalog. Installed sources, settings, downloads and progress stay on the PC. Reconnect the same URL and publisher for future updates.

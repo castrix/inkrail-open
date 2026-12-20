@@ -1,5 +1,6 @@
 import { extensionManager } from '../services/extensions'
 import { isBridgeSource } from '../../shared/utils/tachiyomi'
+import { threadOrigin } from '../../shared/utils/thread-archive'
 import { allListingScope, libraryVisibility, listingScope } from '../services/library-visibility'
 import { libraryProgress } from '../services/library-progress'
 import { recoverReturnedLibraries } from '../services/library-lifecycle'
@@ -15,7 +16,7 @@ export default defineEventHandler(async (event) => {
   const query = z.object({
     view: z.enum(['library', 'public']).default('library'),
     libraryId: z.string().optional(), q: z.string().max(300).default(''),
-    media: z.enum(['all', 'NOVEL', 'MANGA']).default('all'), author: z.string().default(''),
+    media: z.enum(['all', 'NOVEL', 'MANGA', 'REELS']).default('all'), author: z.string().default(''),
     language: z.string().default(''), tag: z.string().default(''),
     limit: z.coerce.number().int().min(1).max(80).default(40), cursor: z.string().optional(),
     stats: z.enum(['0', '1']).default('1'), summary: z.enum(['0', '1']).default('1')
@@ -25,12 +26,16 @@ export default defineEventHandler(async (event) => {
   const all = allListingScope(event, visibility)
   const scope = query.libraryId ? listingScope(visibility, { libraryId: query.libraryId })
     : query.view === 'public' ? listingScope(visibility) : all
+  const visualMedia = { in: query.media === 'REELS' ? ['REELS'] : query.media === 'MANGA' ? ['MANGA'] : ['MANGA', 'REELS'] }
   const where: Prisma.NovelWhereInput = { AND: [scope,
-    ...(query.q.trim() ? [{ OR: ['titleOriginal', 'titleTranslated', 'author'].map(field => ({ [field]: { contains: query.q.trim() } })) }] : []),
+    ...(query.q.trim() ? [{ OR: [
+      ...['titleOriginal', 'titleTranslated', 'author'].map(field => ({ [field]: { contains: query.q.trim() } })),
+      { mediaType: 'REELS', tagsJson: { contains: query.q.trim().replace(/^#(?=.)/, '') } }
+    ] }] : []),
     ...(query.media !== 'all' ? [{ mediaType: query.media }] : []),
-    ...(query.author ? [{ mediaType: 'MANGA', author: query.author }] : []),
-    ...(query.language ? [{ mediaType: 'MANGA', sourceLanguage: query.language }] : []),
-    ...(query.tag ? [{ mediaType: 'MANGA', tagsJson: { contains: JSON.stringify(query.tag) } }] : [])
+    ...(query.author ? [{ mediaType: visualMedia, author: query.author }] : []),
+    ...(query.language ? [{ mediaType: visualMedia, sourceLanguage: query.language }] : []),
+    ...(query.tag ? [{ mediaType: visualMedia, tagsJson: { contains: JSON.stringify(query.tag) } }] : [])
   ] }
   let after: Prisma.NovelWhereInput = {}
   if (query.cursor) {
@@ -60,7 +65,8 @@ export default defineEventHandler(async (event) => {
   const chapterSources = new Set(sources.filter((s: any) => s.capabilities.includes('chapterPages')).map((s: any) => s.id))
   const translatedMap = new Map(translations.map(x => [x.novelId, Number(x.count)]))
   const items = page.map(({ tagsJson, coverPath, libraryEntries, updatedAt, ...row }) => ({
-    ...row, ...(chapterSources.has(row.sourceSite) ? { deferredChapters: true } : {}), tags: tagsOf(tagsJson), chapterCount: (row.mediaType === 'MANGA' ? progress.pages : progress.chapters).get(row.id)?.total ?? 0,
+    ...(row.sourceSite === 'archive' && threadOrigin(row.sourceNovelId) ? { threadSource: row.category?.replace(/ · Thread$/, '') || 'Forum' } : {}),
+    ...row, ...(chapterSources.has(row.sourceSite) ? { deferredChapters: true } : {}), tags: tagsOf(tagsJson), chapterCount: (row.mediaType === 'NOVEL' ? progress.chapters : progress.pages).get(row.id)?.total ?? 0,
     scrapedCount: progress.chapters.get(row.id)?.completed ?? 0, downloadedPageCount: progress.pages.get(row.id)?.completed ?? 0,
     translatedCount: query.stats === '0' ? undefined : translatedMap.get(row.id) || 0,
     coverUrl: coverPath || ((cdn || isBridgeSource(row.sourceSite)) && row.coverUrl) ? `/api/novels/${row.id}/cover?v=${updatedAt.getTime()}${cdn ? '&size=grid&delivery=' + provider : ''}` : row.coverUrl,
@@ -72,9 +78,9 @@ export default defineEventHandler(async (event) => {
   const [total, allCount, chapters, mangaPages, translated, facets] = await Promise.all([
     prisma.novel.count({ where }), prisma.novel.count({ where: all }),
     query.stats === '0' ? 0 : prisma.chapter.count({ where: { novel: { AND: [where, { mediaType: 'NOVEL' }] } } }),
-    query.stats === '0' ? 0 : prisma.mangaPage.count({ where: { novel: { AND: [where, { mediaType: 'MANGA' }] } } }),
+    query.stats === '0' ? 0 : prisma.mangaPage.count({ where: { novel: { AND: [where, { mediaType: visualMedia }] } } }),
     query.stats === '0' ? 0 : prisma.translation.count({ where: { status: { in: translatedStatuses }, chapter: { novel: where } } }),
-    prisma.novel.findMany({ where: { AND: [scope, { mediaType: 'MANGA' }] }, select: { author: true, sourceLanguage: true, tagsJson: true } })
+    prisma.novel.findMany({ where: { AND: [scope, { mediaType: visualMedia }] }, select: { author: true, sourceLanguage: true, tagsJson: true } })
   ])
   return { items, hasMore, nextCursor, total, allCount, ...(query.stats === '0' ? {} : { totalChapters: chapters + mangaPages, translatedChapters: translated }),
     facets: { authors: [...new Set(facets.map(x => x.author).filter(Boolean))].sort(), languages: [...new Set(facets.map(x => x.sourceLanguage))].sort(), tags: [...new Set(facets.flatMap(x => tagsOf(x.tagsJson)))].sort() } }

@@ -13,6 +13,7 @@ function typeLabel(job: any) {
   if (job.type === 'TRANSLATE_METADATA') return 'Title translation'
   if (job.type === 'TRANSLATE_CHAPTER') return 'Translating'
   if (job.type === 'EXTRACT_ENTITIES') return 'Dictionary scan'
+  if (job.novel?.mediaType === 'REELS') return 'Clip download'
   if (job.type === 'DOWNLOAD_MANGA') return 'Manga download'
   if (job.type === 'DOWNLOAD_TORRENT') return 'Torrent download'
   if (job.type === 'GENERATE_CHARACTER_IMAGE') return 'Character art'

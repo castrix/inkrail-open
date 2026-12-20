@@ -50,6 +50,7 @@ export interface MangaPageReference {
   sourcePageId: string
   sourceUrl: string
   thumbnailUrl: string
+  thumbnailCrop?: { left: number; top: number; width: number; height: number }
   position: number
 }
 

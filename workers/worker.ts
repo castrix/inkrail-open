@@ -1,8 +1,9 @@
 import { finishCancellation, recoverCancellations } from '../server/services/job-cancellation'
-import { jobFailure } from '../server/services/job-error'
+import { agentWaiting, jobFailure } from '../server/services/job-error'
 import prisma from '../server/lib/prisma'
 import { downloadWorkerScope, workerJobTypes } from '../shared/utils/download-workers'
 import { codexWorker } from '../server/services/codex-app-server'
+import { cliWorkers } from '../server/services/ai/cli-worker'
 import { nextDictionaryReadyJob } from '../server/services/dictionary-queue'
 import { freemem } from 'node:os'
 
@@ -32,7 +33,10 @@ async function recoverStaleJobs() {
 async function main() {
   // Each dedicated process keeps only its queue and database driver resident
   // until work arrives. Under memory pressure Codex also starts on first use.
-  if (freemem() >= 2 * 1024 ** 3 && !['scrape', 'archive', 'torrent', 'manga', 'novel'].includes(requestedType || '')) {
+  const agents = !requestedType || requestedType === 'translation' || requestedType === 'image'
+    ? await import('../server/services/ai/state') : null
+  if (agents && freemem() >= 2 * 1024 ** 3 && agents.routerState().providers.find(p =>
+    agents.available(p, requestedType === 'image' ? 'image' : 'text'))?.id === 'codex') {
     await codexWorker.start()
       .then(() => console.log(`[worker] Persistent Codex app-server ready (PID ${codexWorker.pid})`))
       .catch(error => console.error('[worker] Codex warmup failed; next job will retry:', error))
@@ -57,7 +61,10 @@ async function main() {
         { novel: { is: { scrapeJobs: { none: { status: { in: ['RUNNING', 'CANCEL_REQUESTED'] }, type: { in: ['SCRAPE_CHAPTERS', 'DOWNLOAD_MANGA', 'DOWNLOAD_TORRENT'] } } } } } }
       ]
     } : {}
-    const candidate = await nextDictionaryReadyJob({ AND: [scope, available] })
+    // An exhausted provider must not fail every queued chapter while cooling
+    // down. A text-only route can still handle character skin detection.
+    const excluded = agents ? agents.blockedAgentJobs() : []
+    const candidate = await nextDictionaryReadyJob({ AND: [scope, available, ...(excluded.length ? [{ type: { notIn: excluded } }] : [])] })
     if (!candidate) {
       await new Promise(resolve => setTimeout(resolve, 1500))
       continue
@@ -80,6 +87,7 @@ async function main() {
         manifest = await sourceManifest(novel.sourceSite)
       }
       if (job.type === 'SCRAPE_CHAPTERS') await (await import('../server/services/scraper')).processScrapeJob(job.id)
+      else if (job.type === 'DOWNLOAD_MANGA' && manifest?.mediaType === 'REELS') await (await import('../server/services/reel-download')).processReelDownloadJob(job.id)
       else if (job.type === 'DOWNLOAD_MANGA') await (await import('../server/services/scraper')).processMangaDownloadJob(job.id)
       else if (job.type === 'DOWNLOAD_TORRENT') await (await import('../server/services/torrent-download')).processTorrentDownloadJob(job.id, manifest)
       else if (job.type === 'DOWNLOAD_ARCHIVE') await (await import('../server/services/archive-download')).processArchiveDownloadJob(job.id)
@@ -97,7 +105,7 @@ async function main() {
         where: { id: job.id, status: 'RUNNING' },
         data: jobFailure(error)
       })
-      console.error(`[worker] ${job.type} ${job.id}:`, error)
+      if (!agentWaiting(error)) console.error(`[worker] ${job.type} ${job.id}:`, error)
     } finally {
       clearInterval(heartbeat)
       busy = false
@@ -112,11 +120,13 @@ async function main() {
   await prisma.$disconnect()
   if (!process.env.INKRAIL_CORE_URL) (await import('../server/services/extensions')).extensionManager().close()
   codexWorker.close()
+  cliWorkers.close()
 }
 
 main().catch(async error => {
   console.error(error)
   codexWorker.close()
+  cliWorkers.close()
   await prisma.$disconnect()
   process.exitCode = 1
 }).finally(() => { if (process.connected) process.disconnect() })

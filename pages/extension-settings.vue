@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { imageAccessText, type ForumResponse } from '~/shared/utils/forum'
+import { computed, ref, watch } from 'vue'
 
 definePageMeta({
   middleware: [to => {
@@ -13,31 +12,6 @@ const source = computed(() => String(route.query.source || ''))
 const { data, error, refresh } = await useLazyFetch<any>('/api/extensions', { query: { source } })
 const item = computed(() => data.value?.installed?.find((p: any) => p.manifest.id === source.value))
 const settings = ref<Record<string, string>>({})
-const secure=ref(false), checkingKey=ref(false), keyResult=ref(''), keyValid=ref(false)
-const hasImageKey=computed(()=>item.value?.manifest.mediaType==='FORUM' &&
-  item.value.manifest.settings.some((field:{key:string})=>field.key==='goonboxApiKey'))
-const keySaved=computed(()=>hasImageKey.value && item.value?.configuredKeys.includes('goonboxApiKey'))
-onMounted(()=>{secure.value=window.isSecureContext})
-watch([source,()=>settings.value.goonboxApiKey],()=>{keyResult.value='';keyValid.value=false})
-async function checkKey() {
-  if (!keySaved.value || busy.value || checkingKey.value || settings.value.goonboxApiKey) return
-  const id=source.value
-  checkingKey.value=true
-  keyResult.value=''
-  keyValid.value=false
-  try {
-    const result:ForumResponse=await $fetch('/api/extensions/'+encodeURIComponent(id)+'/threads',{
-      method:'POST',body:{action:'checkImages'},retry:0
-    })
-    if (source.value!==id) return
-    keyValid.value=result.status==='ok'
-    keyResult.value=keyValid.value ? 'Key accepted. Image access depends on your account.' :
-      result.imageAccess==='denied' ? 'GoonBox denied the account request.' :
-      result.imageAccess==='invalid_key' ? 'GoonBox rejected this key.' :
-      result.imageAccess==='rate_limited' ? imageAccessText.rate_limited : 'GoonBox could not confirm this key.'
-  } catch { if (source.value===id) keyResult.value='Couldn’t check this key. Try again later.' }
-  finally { checkingKey.value=false }
-}
 const busy = ref(false), problem = ref(''), notice = ref(''), confirmRemove = ref(false)
 const invalidateCatalogs = useInvalidateCatalogs()
 useHead({ title: 'Source settings — Inkrail' })
@@ -49,11 +23,6 @@ async function apply(action: string) {
   notice.value = ''
   try {
     const config={...settings.value}
-    if (action==='configure' && hasImageKey.value && config.goonboxApiKey!==undefined) {
-      if (!secure.value) { problem.value='Use localhost or HTTPS to change the API key.';return }
-      config.goonboxApiKey=config.goonboxApiKey.trim()
-      if (!config.goonboxApiKey) delete config.goonboxApiKey
-    }
     await $fetch('/api/extensions', { method: 'POST', body: {
       action, source: source.value, config: action === 'configure' ? config : undefined
     } })
@@ -61,6 +30,7 @@ async function apply(action: string) {
     clearNuxtData('browse-summary')
     if (action === 'uninstall') { await navigateTo('/extensions'); return }
     await refresh()
+    if (item.value?.manifest.capabilities.includes('browser')) await refreshNuxtData('source-browser-sessions')
     notice.value = action === 'configure' ? 'Settings saved.' : 'Source updated.'
   } catch (err: any) { problem.value = err.data?.data?.message || err.data?.statusMessage || 'Could not apply this change.' }
   finally { busy.value = false; confirmRemove.value = false }
@@ -85,23 +55,21 @@ async function apply(action: string) {
       <p class="mt-1 text-xs text-muted">{{ item.manifest.id }} · Publisher {{ item.publisher.slice(0,16) }}…</p>
       <p v-if="problem" role="alert" class="mt-3 text-sm text-[#ffaca4]">{{ problem }}</p>
       <p v-if="notice" role="status" class="mt-3 text-sm text-gold">{{ notice }}</p>
-      <ForumAccess v-if="item.enabled && item.manifest.capabilities.includes('threads')" :key="source" :manifest="item.manifest" />
+      <ForumAccess v-if="item.enabled && item.manifest.capabilities.includes('threads')" :key="source + item.settings?.browserEngine" :manifest="item.manifest" />
       <form v-if="item.manifest.settings.length" class="my-5 grid gap-4" @submit.prevent="apply('configure')">
         <label v-for="field in item.manifest.settings" :key="field.key" class="grid min-w-0 gap-2 text-sm">{{ field.label }}
           <select v-if="field.type === 'select'" v-model="settings[field.key]" class="field min-w-0"><option v-for="option in field.options" :key="option">{{ option }}</option></select>
           <input v-else v-model="settings[field.key]" :type="field.type === 'secret' ? 'password' : 'text'" class="field min-w-0" :placeholder="item.configuredKeys.includes(field.key) ? 'Saved · leave untouched to keep' : 'Not configured'" autocomplete="off"
-            :disabled="field.key==='goonboxApiKey' && (!secure || checkingKey || busy)" spellcheck="false" autocapitalize="none" />
+            :disabled="busy" spellcheck="false" autocapitalize="none" />
+          <small v-if="field.key === 'browserEngine' && item.manifest.mediaType === 'FORUM'" class="text-muted">
+            Switching browsers keeps each forum profile separate.
+          </small>
+          <small v-if="field.key==='imageBrowser'" class="text-muted">
+            {{ settings[field.key]==='Windows WebView2' ? 'Opens full-size photos with the Windows viewer on this PC.' : 'Uses the forum browser engine with a separate image profile.' }}
+          </small>
         </label>
-        <div v-if="hasImageKey" class="-mt-2 text-xs leading-relaxed text-muted">
-          <p v-if="!secure">Use localhost or HTTPS to enter the API key.</p>
-          <p v-else>Use a read-only key from <a href="https://goonbox.cr/profile?tab=api" class="text-gold underline" rel="noopener noreferrer" target="_blank">GoonBox</a>. Some images may be outside your account’s access.</p>
-          <p v-if="keyResult" role="status" class="mt-1" :class="keyValid ? 'text-emerald-400' : 'text-gold'">{{ keyResult }}</p>
-        </div>
         <div class="flex flex-wrap gap-2">
-          <button class="btn btn-primary" :disabled="busy || checkingKey || (hasImageKey && !secure)">Save settings</button>
-          <button v-if="keySaved" type="button" class="btn btn-quiet" :disabled="busy || checkingKey || !!settings.goonboxApiKey" @click="checkKey">
-            <ActionIcon name="retry" :class="{'motion-safe:animate-spin':checkingKey}" />{{ checkingKey ? 'Checking…' : 'Check key' }}
-          </button>
+          <button class="btn btn-primary" :disabled="busy">Save settings</button>
         </div>
       </form>
       <div class="mt-4 flex flex-wrap gap-2">

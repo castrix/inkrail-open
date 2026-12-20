@@ -6,47 +6,18 @@ import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import prisma from '../lib/prisma'
 import { dataRoot, writeAtomic } from './storage'
-import { archiveCommand, archiveImagePath, imageEntry, listArchiveImages, MAX_MEDIA, storedMediaReference } from './archive-files'
+import { archiveImagePath, imageEntry, listArchiveImages, MAX_MEDIA, storedMediaReference } from './archive-files'
 import { readerMedia } from '../../shared/utils/reader-media'
+import { canonicalArchiveUrl, socialArchivePlatform, FILESTER_HOSTS } from '../../shared/utils/archive-links'
+import { threadPayload } from './forum-collection'
+import { processThreadArchive } from './forum-download'
+import { setArchiveBackupExcluded } from './archive-backup-policy'
+import { downloadSocialArchive } from './archive-social-download'
+import { withArchiveImportedSession } from './archive-social-session'
+
+export { canonicalArchiveUrl, socialArchivePlatform }
 
 const MAX_DOWNLOAD = 10 * 1024 * 1024 * 1024
-const FILESTER_HOSTS = ['filester.me', 'filester.gg']
-const CLIPDROP_ORIGIN = 'http://127.0.0.1:3001'
-
-type ClipDropPlatform = 'x' | 'instagram' | 'facebook'
-type ClipDropJob = {
-  id: string
-  status: 'downloading' | 'ready' | 'error'
-  message?: string
-  filename?: string
-  files?: Array<{ filename: string, bytes: number }>
-}
-
-export function clipDropPlatform(input: URL): ClipDropPlatform | null {
-  const host = input.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '')
-  if (['x.com', 'twitter.com'].includes(host) && /\/status\/\d+/.test(input.pathname)) return 'x'
-  if (host === 'instagram.com' && /^\/(p|reel|reels|tv)\/[^/]+/.test(input.pathname)) return 'instagram'
-  if (['facebook.com', 'fb.watch'].includes(host) && (input.pathname !== '/' || input.searchParams.has('v'))) return 'facebook'
-  return null
-}
-
-export function canonicalArchiveUrl(value: string) {
-  const url = new URL(value.trim())
-  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) throw new Error('Paste an HTTPS archive URL')
-  url.hash = ''
-  const host = url.hostname.replace(/^www\./, '')
-  if (FILESTER_HOSTS.includes(host)) {
-    const match = url.pathname.match(/^\/d\/([A-Za-z0-9]+)\/?$/)
-    if (!match) throw new Error('Paste a Filester download page URL, such as https://filester.me/d/bLhmYNa')
-    return `https://${host}/d/${match[1]}`
-  }
-  const social = clipDropPlatform(url)
-  if (social === 'instagram') { url.hostname = 'instagram.com'; url.search = '' }
-  if (social === 'x') { url.hostname = host === 'twitter.com' ? 'twitter.com' : 'x.com'; url.search = '' }
-  if (!social && !/\.(zip|cbz|7z|cb7|rar|cbr|tar)(?:$)/i.test(url.pathname) && !readerMedia(url.pathname)) throw new Error('Paste a Filester link, a direct media file, or an X, Instagram, or Facebook post URL')
-  return url.href
-}
-
 export function publicAddress(address: string) {
   if (isIP(address) === 4) {
     const [a, b] = address.split('.').map(Number)
@@ -89,104 +60,7 @@ export async function resolveArchiveDownload(url: string, signal?: AbortSignal) 
   return { url: download.href, name: token.name }
 }
 
-async function clipDropRequest(path: string, init: RequestInit = {}, timeout = 30_000) {
-  let response: Response
-  try {
-    response = await fetch(`${CLIPDROP_ORIGIN}${path}`, {
-      ...init,
-      headers: { origin: CLIPDROP_ORIGIN, 'x-clipdrop': '1', ...(init.headers || {}) },
-      signal: timedSignal(init.signal, timeout)
-    })
-  } catch {
-    throw new Error('ClipDrop is not reachable. Start ClipDrop from Apps, then retry this download.')
-  }
-  if (!response.ok) {
-    const detail = await response.json().catch(() => null) as { statusMessage?: string, message?: string } | null
-    throw new Error(detail?.statusMessage || detail?.message || `ClipDrop request failed (HTTP ${response.status})`)
-  }
-  return response
-}
-
-async function runClipDrop(url: string, kind: 'images' | 'video', signal: AbortSignal) {
-  const started = await clipDropRequest('/api/downloads', { signal,
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, kind })
-  }).then(response => response.json()) as { id: string }
-  if (!started.id) throw new Error('ClipDrop did not return a download job')
-  const deadline = Date.now() + 11 * 60_000
-  while (Date.now() < deadline) {
-    const job = await clipDropRequest(`/api/downloads/${encodeURIComponent(started.id)}`, {signal}).then(response => response.json()) as ClipDropJob
-    if (job.status !== 'downloading') return job
-    await new Promise(resolve => setTimeout(resolve, 1000))
-  }
-  throw new Error(`ClipDrop ${kind} extraction timed out`)
-}
-
-function safeClipDropName(value: string, fallback: string) {
-  const name = basename(value).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim()
-  return name && name !== '.' ? name : fallback
-}
-
-async function saveClipDropFile(path: string, target: string, signal: AbortSignal) {
-  const response = await clipDropRequest(path, {signal}, 30 * 60_000)
-  if (!response.body) throw new Error('ClipDrop returned an empty media response')
-  const file = await open(target, 'wx')
-  let bytes = 0
-  try {
-    for await (const chunk of response.body as any) {
-      const buffer = Buffer.from(chunk); let written = 0
-      while (written < buffer.length) written += (await file.write(buffer, written, buffer.length - written)).bytesWritten
-      bytes += buffer.length
-      if (bytes > MAX_MEDIA) throw new Error('A ClipDrop media file exceeds the supported size limit')
-    }
-  } finally { await file.close() }
-  if (!bytes) throw new Error('ClipDrop returned an empty media file')
-  return bytes
-}
-
-async function downloadClipDropArchive(url: string, jobId: string, directory: string, signal: AbortSignal) {
-  const source = new URL(url), platform = clipDropPlatform(source)
-  if (!platform) throw new Error('Unsupported ClipDrop post URL')
-  const work = resolve(directory, `${jobId}.clipdrop`), archive = resolve(directory, `${jobId}.archive`)
-  await rm(work, { recursive: true, force: true }); await mkdir(work, { recursive: true })
-  const outcomes: Array<{ kind: 'images' | 'video', job?: ClipDropJob, error?: string }> = []
-  try {
-    for (const kind of ['images', 'video'] as const) {
-      try {
-        const job = await runClipDrop(url, kind, signal)
-        outcomes.push(job.status === 'ready' ? { kind, job } : { kind, error: job.message || `No ${kind} found` })
-      } catch (error) { signal.throwIfAborted(); outcomes.push({ kind, error: error instanceof Error ? error.message : String(error) }) }
-    }
-    const used = new Set<string>(), uniqueName = (name: string, fallback: string) => {
-      const safe = safeClipDropName(name, fallback), dot = safe.lastIndexOf('.'), stem = dot > 0 ? safe.slice(0, dot) : safe, extension = dot > 0 ? safe.slice(dot) : ''
-      let candidate = safe, suffix = 2
-      while (used.has(candidate.toLowerCase())) candidate = `${stem}-${suffix++}${extension}`
-      used.add(candidate.toLowerCase()); return candidate
-    }
-    let totalBytes = 0
-    const imageJob = outcomes.find(item => item.kind === 'images')?.job
-    for (const [index, media] of (imageJob?.files || []).entries()) {
-      const name = uniqueName(media.filename, `image-${index + 1}.jpg`)
-      totalBytes += await saveClipDropFile(`/api/downloads/${encodeURIComponent(imageJob!.id)}/file?index=${index}`, resolve(work, name), signal)
-      if (totalBytes > MAX_DOWNLOAD) throw new Error('ClipDrop media exceeds the supported total download size limit')
-    }
-    const videoJob = outcomes.find(item => item.kind === 'video')?.job
-    if (videoJob?.filename) {
-      const name = uniqueName(videoJob.filename, 'video.mp4')
-      totalBytes += await saveClipDropFile(`/api/downloads/${encodeURIComponent(videoJob.id)}/file`, resolve(work, name), signal)
-      if (totalBytes > MAX_DOWNLOAD) throw new Error('ClipDrop media exceeds the supported total download size limit')
-    }
-    if (!used.size) throw new Error(`ClipDrop found no downloadable media. ${outcomes.map(item => `${item.kind}: ${item.error || 'no files'}`).join('; ')}`)
-    const temporary = archive + '.part'
-    await rm(temporary, { force: true })
-    signal.throwIfAborted()
-    await archiveCommand(['a', '-tzip', '-mx=0', temporary, resolve(work, '*')], 16 * 1024 * 1024)
-    await rename(temporary, archive)
-    const id = source.pathname.split('/').filter(Boolean).at(-1) || createHash('sha256').update(url).digest('hex').slice(0, 12)
-    return { path: archive, name: `${platform}-${id}.zip` }
-  } finally { await rm(work, { recursive: true, force: true }) }
-}
-
-export async function queueArchiveDownload(input: string, libraryId?: string) {
+export async function queueArchiveDownload(input: string, libraryId?: string, offlineOnly = false) {
   const url = canonicalArchiveUrl(input)
   if (libraryId && !await prisma.library.findUnique({ where: { id: libraryId } })) throw new Error('Library not found')
   // A transaction makes repeated pastes reuse the active download.
@@ -196,23 +70,31 @@ export async function queueArchiveDownload(input: string, libraryId?: string) {
       try { return JSON.parse(job.payload || '{}').url === url && ['PENDING', 'RUNNING', 'CANCEL_REQUESTED', 'COMPLETED'].includes(job.status) } catch { return false }
     })
     if (existing) return existing
-    return tx.scrapeJob.create({ data: { type: 'DOWNLOAD_ARCHIVE', payload: JSON.stringify({ url, libraryId }), total: 0 } })
+    return tx.scrapeJob.create({ data: { type: 'DOWNLOAD_ARCHIVE', payload: JSON.stringify({ url, libraryId, ...(offlineOnly ? { offlineOnly } : {}) }), total: 0 } })
   })
 }
 
 export async function processArchiveDownloadJob(jobId: string) {
   const job = await beginJob(jobId)
   if (!job) return
-  const payload = JSON.parse(job.payload!) as { url: string, libraryId?: string }
+  const payload = JSON.parse(job.payload!) as { url: string, libraryId?: string, offlineOnly?: boolean }
   const directory = resolve(dataRoot(), 'archives'); await mkdir(directory, { recursive: true })
   try {
+    const thread=threadPayload(job.payload)
+    if(thread)return await processThreadArchive(jobId,thread,directory)
     const { download, standalone, path } = await withCancellation(jobId, async signal => {
-      const social = clipDropPlatform(new URL(payload.url))
-      const extracted = social ? await downloadClipDropArchive(payload.url, jobId, directory, signal) : null
+      const social = socialArchivePlatform(new URL(payload.url))
+      const extracted = social ? await withArchiveImportedSession(social, cookieFile => downloadSocialArchive({
+        url: canonicalArchiveUrl(payload.url), platform: social, jobId, directory, signal, cookieFile,
+        beforePublish: path => {
+          if (payload.offlineOnly === true) setArchiveBackupExcluded('archives/' + basename(path), true)
+        }
+      })) : null
       const download = extracted ? { url: '', name: extracted.name } : await resolveArchiveDownload(payload.url, signal)
       const standalone = readerMedia(download.name)
       const path = extracted?.path || resolve(directory, `${jobId}${standalone ? '.' + download.name.split('.').pop()!.toLowerCase() : '.archive'}`), partial = `${path}.part`
       const maximum = standalone ? (standalone.mediaType === 'image' ? 64 * 1024 * 1024 : MAX_MEDIA) : MAX_DOWNLOAD
+      if (!social && payload.offlineOnly === true) setArchiveBackupExcluded('archives/' + basename(path), true)
       if (!extracted && !await stat(path).then(() => true, () => false)) {
         const offset = await stat(partial).then(file => file.size, () => 0)
         const etag = await readFile(`${partial}.etag`, 'utf8').catch(() => '')
@@ -268,7 +150,9 @@ export async function processArchiveDownloadJob(jobId: string) {
 }
 
 export async function reindexArchiveCollection() {
-  const novels = await prisma.novel.findMany({ where: { sourceSite: 'archive' }, include: { mangaPages: { take: 1 } } })
+  // Only legacy single-file books can be rebuilt from their first archive.
+  // Thread collections may own several ZIPs and standalone media together.
+  const novels = await prisma.novel.findMany({ where: { sourceSite: 'archive', NOT: { sourceNovelId:{startsWith:'forum:'} } }, include: { mangaPages: { take: 1 } } })
   const results: Array<{ slug: string, items?: number, error?: string }> = []
   for (const novel of novels) {
     const stored = novel.mangaPages[0]?.imagePath

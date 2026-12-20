@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { RouteLocationNormalized } from 'vue-router'
+import { languageLabel } from '~/shared/utils/translation-languages'
 import { markdownParagraphs } from '~/shared/utils/chapter-markdown'
 import { prepareEntityMatcher, type ReaderEntity } from '~/shared/utils/encyclopedia'
 
@@ -29,7 +30,7 @@ const { data, error, refresh } = await useLazyFetch(() => `/api/chapters/${chapt
       } catch (cause) {
         if (chapter.provider !== 'r2' && delivery.value?.mount?.mode !== 'stream') throw cause
         // Try the local file or have the host relay a cloud-only chapter.
-        return $fetch<typeof chapter>('/api/chapters/' + chapter.chapter.id, { query: { reader: 1, local: 1 } })
+        return $fetch(`/api/chapters/${chapter.chapter.id}` as const, { query: { reader: 1, local: 1 } })
       }
     }
     return chapter
@@ -47,7 +48,7 @@ const translationNotice = ref('')
 const readerChromeVisible = ref(true)
 const chapterPercent = ref(0)
 function translationLabel(code: string) {
-  return ({ id: 'Indonesian', en: 'English', zh: 'Chinese' } as Record<string, string>)[code?.toLowerCase()] || code || 'Translation'
+  return code ? languageLabel(code) : 'Translation'
 }
 const archiveBusy = ref(false)
 const archiveError = ref('')
@@ -56,7 +57,6 @@ const dictionaryNotice = ref('')
 const restoreNotice = ref('')
 const hasSavedDevicePosition = ref(false)
 const selectedEntity = ref<ReaderEntity | null>(null)
-const fullBodyOpen = ref(false)
 const entityPopoverStyle = ref<Record<string, string>>({})
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let localSaveTimer: ReturnType<typeof setTimeout> | undefined
@@ -66,7 +66,7 @@ let dictionaryPoller: ReturnType<typeof setInterval> | undefined
 let restoringScroll = false
 let userScrolled = false
 function markScrollIntent(event: Event) {
-  if ((event.target as HTMLElement)?.closest?.('input, select, textarea, button')) return
+  if ((event.target as HTMLElement)?.closest?.('input, select, textarea, button, [role="button"]')) return
   if (event instanceof KeyboardEvent && !['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) return
   userScrolled = true
 }
@@ -179,7 +179,7 @@ function scheduleChromeHide() {
 function handleReaderTap(event: MouseEvent) {
   if (!mobileReader()) return
   const target = event.target instanceof Element ? event.target : null
-  const isInteractive = Boolean(target?.closest('a, button, input, select'))
+  const isInteractive = Boolean(target?.closest('a, button, [role="button"], input, select'))
   if (!readerChromeVisible.value) {
     readerChromeVisible.value = true
     scheduleChromeHide()
@@ -194,21 +194,24 @@ function handleReaderTap(event: MouseEvent) {
 
 function openEntity(entity: ReaderEntity, event: MouseEvent) {
   selectedEntity.value = entity
-  fullBodyOpen.value = false
   if (mobileReader()) {
     entityPopoverStyle.value = {}
     return
   }
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  const width = 320
+  // A wrapped term has one box per line. Anchor the reference to the line
+  // that was clicked, or the first line for keyboard activation.
+  const term = event.currentTarget as HTMLElement
+  const lines = Array.from(term.getClientRects())
+  const rect = lines.find(line => event.clientY >= line.top && event.clientY <= line.bottom &&
+    event.clientX >= line.left && event.clientX <= line.right) ?? lines[0] ?? term.getBoundingClientRect()
+  const width = Math.min(424, window.innerWidth - 32)
   const left = Math.max(16, Math.min(window.innerWidth - width - 16, rect.left + rect.width / 2 - width / 2))
-  const top = rect.bottom + 12 + 240 < window.innerHeight ? rect.bottom + 12 : Math.max(16, rect.top - 252)
-  entityPopoverStyle.value = { left: `${left}px`, top: `${top}px`, width: `${width}px` }
+  const top = Math.max(16, Math.min(window.innerHeight - 592, rect.bottom + 12))
+  entityPopoverStyle.value = { '--left': left+'px', '--top': top+'px', '--width': width+'px' }
 }
 
 function closeEntity() {
   selectedEntity.value = null
-  fullBodyOpen.value = false
 }
 
 async function inferChapterEntities() {
@@ -327,7 +330,7 @@ async function translateChapter() {
   translationBusy.value = true; translationNotice.value = ''
   try {
     const result: any = await $fetch('/api/translations/queue', { method: 'POST', body: { novelId: data.value.chapter.novelId, chapterIds: [data.value.chapter.id] } })
-    translationNotice.value = result.queued ? 'Queued. Codex translation will start shortly.' : 'This chapter is already queued or translated.'
+    translationNotice.value = result.queued ? 'Queued for translation.' : 'This chapter is already queued or translated.'
     await refresh()
   } catch (cause: any) { translationNotice.value = cause?.data?.statusMessage || 'Translation operation failed. Please retry.' } finally { translationBusy.value = false }
 }
@@ -352,7 +355,7 @@ async function cancelTranslation() {
   translationBusy.value = true; translationNotice.value = ''
   try {
     const result: any = await $fetch('/api/translations/cancel', { method: 'POST', body: { chapterIds: [data.value.chapter.id] } })
-    translationNotice.value = result.cancellationRequested ? 'Stopping the active Codex translation…' : 'Translation removed from the queue.'
+    translationNotice.value = result.cancellationRequested ? 'Stopping the active translation…' : 'Translation removed from the queue.'
     await refresh()
   } catch (cause: any) { translationNotice.value = cause?.data?.statusMessage || 'Translation operation failed. Please retry.' } finally { translationBusy.value = false }
 }
@@ -379,7 +382,7 @@ const translationWarning = computed(() => data.value?.chapter.translations
 <template>
   <div v-if="data" class="reader-surface chapter-page min-h-screen transition-colors" :class="palette" @click.capture="handleReaderTap">
     <div aria-hidden="true" class="reading-line" :style="{ transform: 'scaleX(' + chapterPercent / 100 + ')' }" />
-    <header @focusin="readerChromeVisible = true" class="sticky top-0 z-40 border-b border-current/10 bg-inherit backdrop-blur-xl transition duration-200 sm:translate-y-0 sm:opacity-100" :class="readerChromeVisible ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-full opacity-0'">
+    <header @focusin="readerChromeVisible = true" class="sticky top-0 z-40 border-b border-current/10 bg-inherit backdrop-blur-xl transition duration-200 sm:pointer-events-auto sm:translate-y-0 sm:opacity-100" :class="readerChromeVisible ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-full opacity-0'">
       <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
         <NuxtLink :to="`/novels/${data.chapter.novel.slug}`" class="btn border-current/10 bg-transparent px-3" aria-label="Chapter directory"><ActionIcon name="back" /> <span class="mobile-hide">Directory</span></NuxtLink>
         <div class="min-w-0 flex-1 text-center"><div class="truncate text-sm font-semibold">{{ data.translation.title || data.source.title }}</div><div class="text-[10px] opacity-75">Chapter {{ data.chapter.position }} · {{ data.translationStatus.replaceAll('_', ' ') }}</div></div>
@@ -405,7 +408,7 @@ const translationWarning = computed(() => data.value?.chapter.translations
             <button v-if="data.translationStatus === 'QUEUED'" class="btn border-current/10 bg-transparent" :disabled="translationBusy || Boolean(data.translationJob?.priority)" @click="prioritizeTranslation">{{ data.translationJob?.priority ? 'Prioritized' : 'Prioritize translation' }}</button>
             <button class="btn border-current/10 bg-transparent" :disabled="translationBusy" @click="cancelTranslation">{{ data.translationStatus === 'TRANSLATING' ? 'Cancel active translation' : 'Remove from queue' }}</button>
           </template>
-          <span v-if="data.translationStatus === 'TRANSLATING'" class="text-xs opacity-75">Codex CLI is working now.</span>
+          <span v-if="data.translationStatus === 'TRANSLATING'" class="text-xs opacity-75">Translating this chapter…</span>
           <button v-if="features?.translation" class="text-sm opacity-80 underline underline-offset-4" :disabled="dictionaryBusy" @click="inferChapterEntities">{{ dictionaryBusy ? 'Queueing…' : 'Scan names & places' }}</button>
         </div>
         <p v-if="!features?.translation" class="mt-3 text-sm">Translation and name scanning are disabled. To enable it, open tray Settings → Edit configuration, set INKRAIL_ENABLE_TRANSLATION=true, then apply configuration and restart.</p>
@@ -452,32 +455,7 @@ const translationWarning = computed(() => data.value?.chapter.translations
       <LazyJobQueueToolbar />
     </div>
 
-    <template v-if="selectedEntity">
-      <button type="button" class="fixed inset-0 z-[70] bg-black/55 backdrop-blur-[2px] sm:hidden" aria-label="Close reference" @click="closeEntity" />
-      <aside class="fixed inset-x-3 bottom-3 z-[80] max-h-[78vh] overflow-y-auto rounded-3xl border border-current/15 bg-inherit shadow-2xl sm:inset-x-auto sm:bottom-auto sm:max-h-[min(680px,86vh)] sm:rounded-2xl" :style="entityPopoverStyle" role="dialog" aria-live="polite">
-        <header class="relative isolate overflow-hidden p-5" :class="selectedEntity.avatarUrl ? 'text-white' : ''">
-          <div v-if="selectedEntity.avatarUrl" class="absolute inset-0 -z-20 scale-110 bg-cover bg-center opacity-75 blur-xl" :style="{ backgroundImage: `url(${selectedEntity.avatarUrl})` }" />
-          <div v-if="selectedEntity.avatarUrl" class="absolute inset-0 -z-10 bg-gradient-to-r from-black/85 via-black/65 to-black/30" />
-          <div class="flex items-start justify-between gap-4"><div class="flex min-w-0 items-center gap-3"><img v-if="selectedEntity.avatarUrl" :src="selectedEntity.avatarUrl" :alt="selectedEntity.translatedName || selectedEntity.originalName" class="h-16 w-16 shrink-0 rounded-2xl border border-white/15 object-cover shadow-xl" /><div class="min-w-0"><span class="text-[10px] font-semibold uppercase tracking-[.18em] opacity-75">{{ selectedEntity.type === 'CHARACTER' ? 'Character' : 'Place' }}</span><h2 class="mt-1 truncate font-serif text-2xl font-semibold">{{ selectedEntity.translatedName || selectedEntity.originalName }}</h2><p v-if="selectedEntity.translatedName" class="mt-1 text-sm opacity-75">{{ selectedEntity.originalName }}</p></div></div><button type="button" class="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-current/15 bg-black/10 opacity-70 backdrop-blur hover:opacity-100" aria-label="Close reference" @click="closeEntity"><ActionIcon name="clear" /></button></div>
-          <button v-if="selectedEntity.fullBodyImageUrl" type="button" class="mt-4 rounded-full border border-current/15 bg-black/15 px-3 py-1.5 text-[11px] font-semibold backdrop-blur" :aria-expanded="fullBodyOpen" @click="fullBodyOpen = !fullBodyOpen">{{ fullBodyOpen ? 'Hide full body' : 'View full body' }}</button>
-        </header>
-        <div v-if="fullBodyOpen && selectedEntity.fullBodyImageUrl" class="border-y border-current/10 bg-black/15 p-3"><img :src="selectedEntity.fullBodyImageUrl" :alt="`Full-body view of ${selectedEntity.translatedName || selectedEntity.originalName}`" class="mx-auto max-h-[54vh] w-auto rounded-2xl object-contain shadow-2xl" /></div>
-        <div class="p-5 pt-0">
-        <div v-if="selectedEntity.firstIntroduction" class="mt-5 rounded-xl border border-current/10 p-3.5">
-          <p class="text-[10px] font-semibold uppercase tracking-[.14em] opacity-75">{{ selectedEntity.firstIntroduction.chapter?.id === selectedEntity.lastAppearanceBeforeChapter?.chapter?.id ? 'First introduction · latest prior appearance' : 'First introduction' }}</p>
-          <p class="mt-2 text-sm leading-6 opacity-70">{{ selectedEntity.firstIntroduction.description }}</p>
-          <p v-if="selectedEntity.firstIntroduction.chapter" class="mt-2 text-[11px] opacity-75">Chapter {{ selectedEntity.firstIntroduction.chapter.position }} · {{ selectedEntity.firstIntroduction.chapter.titleTranslated || selectedEntity.firstIntroduction.chapter.titleOriginal }}</p>
-        </div>
-        <div v-if="selectedEntity.lastAppearanceBeforeChapter && selectedEntity.lastAppearanceBeforeChapter.chapter?.id !== selectedEntity.firstIntroduction?.chapter?.id" class="mt-3 rounded-xl border border-current/10 p-3.5">
-          <p class="text-[10px] font-semibold uppercase tracking-[.14em] opacity-75">Latest appearance before this chapter</p>
-          <p class="mt-2 text-sm leading-6 opacity-70">{{ selectedEntity.lastAppearanceBeforeChapter.description }}</p>
-          <p v-if="selectedEntity.lastAppearanceBeforeChapter.chapter" class="mt-2 text-[11px] opacity-75">Chapter {{ selectedEntity.lastAppearanceBeforeChapter.chapter.position }} · {{ selectedEntity.lastAppearanceBeforeChapter.chapter.titleTranslated || selectedEntity.lastAppearanceBeforeChapter.chapter.titleOriginal }}</p>
-        </div>
-        <p v-if="selectedEntity.aliases?.length > 2" class="mt-4 text-xs leading-5 opacity-75">Also known as {{ selectedEntity.aliases.filter((alias: string) => ![selectedEntity.originalName, selectedEntity.translatedName].includes(alias)).join(', ') }}</p>
-        <p class="mt-3 text-[10px] uppercase tracking-[.12em] opacity-75">Context ends before this chapter</p>
-        </div>
-      </aside>
-    </template>
+    <DictionaryIdentity v-if="selectedEntity" :entry="selectedEntity" :anchor="entityPopoverStyle" @close="closeEntity" />
   </div>
   <LoadingSkeleton v-else-if="!error" variant="reader" label="Opening chapter" />
   <PageError v-else :error="error" :back-to="`/novels/${route.params.slug}`" @retry="refresh()" />

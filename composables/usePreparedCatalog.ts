@@ -33,7 +33,7 @@ export function catalogFilters(fields: CatalogField[], values: Record<string, un
 }
 
 export function prepareCatalog(source: any) {
-  if (source.builtIn || source.mediaType === 'FORUM' || (navigator as Navigator & { connection?: { saveData: boolean } }).connection?.saveData) return
+  if (source.builtIn || source.mediaType === 'FORUM' || source.mediaType === 'REELS' || (navigator as Navigator & { connection?: { saveData: boolean } }).connection?.saveData) return
   let saved
   try { saved = JSON.parse(localStorage.getItem('inkrail:search:source:' + source.id) || 'null') } catch { /* Storage is optional. */ }
   const term = typeof saved?.query === 'string' ? saved.query.trim() : ''

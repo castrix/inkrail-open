@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { dataRoot } from './storage'
+import { r2DeletionStatus } from './r2-delete-queue'
 import { type R2Client, r2Client, r2Configured, R2Error } from './r2-client'
 
 // Keep credentials, URLs, and user-facing settings separate from file receipts.
@@ -45,6 +46,7 @@ function status(client?: R2Client, row?: Record<string, unknown>, issue?: string
   const running = Number(row?.lease || 0) > Date.now()
   const elapsed = (Date.now() - Number(row?.started || 0)) / 1000
   return {
+    deletionPending: 0, deletionFailed: 0, deletionError: '', deletionNext: 0,
     configured: !!client || r2Configured(), bucket: client?.bucket || '', enabled: Boolean(row?.enabled),
     bytesPerSecond: running && row?.started && elapsed > 0 ? Math.round(Number(row.sentBytes) / elapsed) : 0,
     running, phase: running ? String(row?.phase || '') : '',
@@ -62,7 +64,7 @@ export async function r2Status(client?: R2Client) {
   try {
     client ||= await r2Client()
     const db = await r2Database()
-    try { return status(client, db.prepare('SELECT * FROM sync WHERE target=?').get(client.identity)) }
+    try { return { ...status(client, db.prepare('SELECT * FROM sync WHERE target=?').get(client.identity)), ...await r2DeletionStatus(client.identity) } }
     finally { db.close() }
   } catch (error) { return status(undefined, undefined, r2Issue(error)) }
 }

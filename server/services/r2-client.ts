@@ -129,14 +129,18 @@ export function createR2Client(config: R2Credentials) {
       const ok = await sendParts(request, root + '/' + r2KeyPath(name), body, type, plan)
       if (!ok) throw new R2Error('integrity')
     },
-    async head(name: string) {
-      const response = await request(root + '/' + r2KeyPath(name), { method: 'HEAD' })
+    async remove(name: string) {
+      const response = await request(root + '/' + r2KeyPath(name), { method: 'DELETE', signal: AbortSignal.timeout(8000) })
+      await response.body?.cancel()
+    },
+    async head(name: string, signal?: AbortSignal) {
+      const response = await request(root + '/' + r2KeyPath(name), { method: 'HEAD', signal })
       return { size: Number(response.headers.get('content-length')), etag: response.headers.get('etag')?.replaceAll('"', ''), type: response.headers.get('content-type') }
     },
-    async list(prefix: string, continuation?: string) {
+    async list(prefix: string, continuation?: string, signal?: AbortSignal) {
       const query = new URLSearchParams({ 'list-type':'2', prefix, 'encoding-type': 'url', 'max-keys':'1000' })
       if (continuation) query.set('continuation-token', continuation)
-      return (await request(root + '?' + query)).text()
+      return (await request(root + '?' + query, { signal })).text()
     }
   }
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { forumFormats, forumProviders, type ForumMedia, type ForumPart, type ThreadPage } from '~/shared/utils/forum'
+import { forumFormats, forumProviders, type ForumMedia, type ForumPart, type ThreadPage } from '../../shared/utils/forum'
 
 export const forumId = z.string().regex(/^[1-9]\d{0,18}$/)
 const positive = z.number().int().positive()
@@ -15,20 +15,22 @@ const href = z.string().max(4096).refine(raw => {
       && /^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(url.hostname) && !/\.(?:localhost|local|lan|internal|home|arpa)$/i.test(url.hostname)
   } catch { return false }
 })
+const file = {fileId:z.string().regex(/^[a-f0-9]{64}$/).optional(),bytes:z.number().int().positive().safe().optional()}
 const part: z.ZodType<ForumPart> = z.lazy(() => z.discriminatedUnion('kind', [
   z.object({ kind:z.literal('text'), text:z.string().max(100000) }),
   z.object({ kind:z.literal('thread'), text:z.string().max(500), ...threadTarget }),
   z.object({ kind:z.literal('link'), href, text:z.string().max(500) }),
-  z.object({ kind:z.literal('share'), token, href, poster:token.optional(), label }),
-  z.object({ kind:z.enum(['image','video','audio']), token, full:token.optional(), poster:token.optional(), label, href:href.optional() }),
-  z.object({ kind:z.literal('embed'), provider:z.enum(forumProviders), key:z.string().regex(/^[a-zA-Z0-9_-]{2,96}$/), label, href:href.optional(),
-    variant:z.enum(['channel','vod']).optional(), start:positive.max(604799).optional(), poster:token.optional(), token:token.optional() }),
+  z.object({ kind:z.literal('share'), token, href, poster:token.optional(), label, service:z.string().max(48).optional(), ...file }),
+  z.object({ kind:z.literal('archive'), token, href:href.optional(), label:z.string().max(500), ...file }),
+  z.object({ kind:z.enum(['image','video','audio']), token, full:token.optional(), poster:token.optional(), label, href:href.optional(), ...file }),
+  z.object({ kind:z.literal('embed'), provider:z.enum(forumProviders), key:z.string().regex(/^[a-zA-Z0-9_-]{2,96}$/), label, href:href.optional(), player:href.optional(),
+    variant:z.enum(['channel','vod']).optional(), start:positive.max(604799).optional(), poster:token.optional(), token:token.optional(), ...file }),
   z.object({ kind:z.literal('element'), format:z.enum(forumFormats), children:z.array(part), label,
     post:forumId.optional(), color:z.string().regex(/^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/i).optional(),
     align:z.enum(['left','right','center','justify']).optional(), size:z.enum(['small','large','larger']).optional() })
 ]))
 export function readForumPreview(data:unknown) {
-  if (!Array.isArray(data) || data.length > 48 || data.some(p=>!['image','audio','video','embed'].includes(p?.kind))) return
+  if (!Array.isArray(data) || data.length > 48 || data.some(p=>!['image','audio','video','embed','archive','share'].includes(p?.kind))) return
   const result=z.array(part).safeParse(data)
   if (result.success) return result.data as ForumMedia[]
 }

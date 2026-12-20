@@ -1,5 +1,6 @@
 import { libraryVisibility, listingScope } from '../services/library-visibility'
 import { sourceRevision } from '../services/source-revisions'
+import { visibleReelResults } from '../services/reel-blocks'
 import { isBridgeSource } from '../../shared/utils/tachiyomi'
 import { baiduSettings } from '~/server/services/baidu-sync'
 import prisma from '~/server/lib/prisma'
@@ -44,7 +45,11 @@ export default defineEventHandler(async (event) => {
   }
   const requests: Array<{ source: string, run: Promise<any> }> = []
   for (const manifest of await sourceList()) {
-    if ((source === 'all' || source === manifest.id) && (includeAdult || manifest.contentRating !== 'ADULT') && manifest.capabilities.includes('search')) requests.push({ source: manifest.id, run: timed(cachedSourceSearch(`global:${manifest.id}:${sourceRevision(manifest.id)}:${query}`, () => invokeSource(manifest.id, 'search', { query, page: 1 }), revalidate), manifest.name, isBridgeSource(manifest.id) ? 65_000 : 15_000) })
+    if ((source !== 'all' && source !== manifest.id) || (!includeAdult && manifest.contentRating === 'ADULT') || !manifest.capabilities.includes('search')) continue
+    const key = 'global:' + manifest.id + ':' + sourceRevision(manifest.id) + ':' + query
+    const search = cachedSourceSearch(key, () => invokeSource(manifest.id, 'search', { query, page: 1 }), revalidate)
+    const results = manifest.mediaType === 'REELS' ? search.then(value => visibleReelResults(manifest.id, value)) : search
+    requests.push({ source: manifest.id, run: timed(results, manifest.name, isBridgeSource(manifest.id) ? 65_000 : 15_000) })
   }
   const settled = await Promise.allSettled(requests.map(request => request.run))
   const sources = settled.flatMap((result, index) => result.status === 'fulfilled'

@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { imageAccessReasons, type ImageAccess } from '~/shared/utils/forum'
 import { loadPhoto, mediaPath } from '~/utils/forum-media'
 
-const props = defineProps<{ source:string; token?:string; alt?:string; priority?:boolean; fallback?:string; initial?:string }>()
+const props = defineProps<{ source:string; token?:string; alt?:string; priority?:boolean; fallback?:string; initial?:string; backdrop?:boolean }>()
 const emit = defineEmits<{loaded:[info:{width:number;height:number;preview:boolean}]; access:[reason:ImageAccess]; error:[]}>()
 const frame = ref<HTMLElement>(), src = ref(''), failed = ref(false), ready = ref(false)
 let preview = false
@@ -49,6 +49,29 @@ function decoded(event:Event) {
   ready.value=true
   emit('loaded',{width:image.naturalWidth,height:image.naturalHeight,preview})
 }
+// Leave the thumbnail (and the current zoom) in place through network and
+// decode. An old response must never replace a photo selected by a swipe.
+async function showOriginal(blob:Blob, signal:AbortSignal) {
+  const token=props.token
+  const url=URL.createObjectURL(blob)
+  try {
+    const original=new Image()
+    original.src=url
+    await original.decode()
+    if (signal.aborted || token!==props.token) return
+    const previous=src.value
+    active?.abort()
+    preview=false
+    failed.value=false
+    ready.value=true
+    src.value=url
+    emit('loaded',{width:original.naturalWidth,height:original.naturalHeight,preview:false})
+    if (previous) URL.revokeObjectURL(previous)
+  } finally {
+    if (src.value!==url) URL.revokeObjectURL(url)
+  }
+}
+defineExpose({showOriginal})
 function invalid() {
   if (!preview && props.fallback) {reset();begin(true);return}
   failed.value=true
@@ -71,6 +94,7 @@ onBeforeUnmount(() => { observer?.disconnect(); reset() })
 
 <template>
   <span ref="frame" class="forum-picture" :class="{ pending: token && !failed && !ready, blank: failed || !token }">
+    <span v-if="backdrop && src && ready && !failed" class="backdrop" aria-hidden="true" :style="{backgroundImage:'url('+src+')'}" />
     <img v-if="src && !failed" :src="src" :alt="alt || ''" draggable="false" decoding="async" @load="decoded" @error="invalid" />
     <span v-else-if="failed || !token" class="placeholder" aria-hidden="true">
       <template v-if="initial">{{ initial }}</template>
@@ -82,6 +106,7 @@ onBeforeUnmount(() => { observer?.disconnect(); reset() })
 <style scoped>
 .forum-picture { display:grid; position:relative; overflow:hidden; min-width:0; place-items:center; isolation:isolate; background:var(--panel-soft); color:var(--muted); }
 .forum-picture img { position:absolute; inset:0; height:100%; width:100%; object-fit: var(--picture-fit,cover); }
+.backdrop { position:absolute; inset:-24px; background-size:cover; background-position:center; filter:blur(15px) brightness(.55) saturate(.86); pointer-events:none; }
 .placeholder { display:grid; justify-items:center; gap:.45rem; }
 .placeholder svg { width:18px; height:18px; }
 .forum-picture.blank { background:var(--accent-soft); color:var(--accent); font-weight:650; }

@@ -2,9 +2,10 @@ import { z } from 'zod'
 import { imageAccessReasons, forumStatuses, type ForumResponse } from '~/shared/utils/forum'
 import { requireOwner } from '~/server/utils/auth'
 import { invokeSource, sourceManifest } from '~/server/services/extensions'
-import { recordForumSession } from '~/server/services/browser'
+import { browserPermissions, recordForumSession } from '~/server/services/browser'
 import { forumId, readForumPage, readForumPreview, threadTarget } from '~/server/utils/forum-page'
 import { clearPlayback } from '~/server/services/forum-playback'
+import { forgetThreadMedia, offerPreviewMedia, offerThreadMedia, threadCollection } from '~/server/services/forum-collection'
 
 const cursor = z.string().uuid().optional()
 const input = z.discriminatedUnion('action', [
@@ -14,7 +15,6 @@ const input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('search'), query: z.string().trim().min(1).max(160), titlesOnly: z.boolean(), cursor }).strict(),
   z.object({ action: z.literal('connect'), username: z.string().trim().min(1).max(254), password: z.string().min(1).max(512) }).strict(),
   z.object({ action: z.literal('disconnect') }).strict(),
-  z.object({ action: z.literal('checkImages') }).strict(),
   z.object({ action: z.literal('check') }).strict()
 ])
 const row = z.object({
@@ -42,24 +42,37 @@ export default defineEventHandler(async (event): Promise<ForumResponse> => {
     throw createError({ statusCode: 404, statusMessage: 'Forum source unavailable' })
   }
   const action = parsed.data.action
-  if (action==='checkImages' && !manifest.settings.some((field:{key:string})=>field.key==='goonboxApiKey')) return {status:'invalid_response'}
-  if (action === 'connect' || action === 'disconnect') clearPlayback(source)
+  if (action === 'connect' || action === 'disconnect') {
+    clearPlayback(source)
+    forgetThreadMedia(source)
+  }
   try {
-    const result = output.safeParse(await invokeSource(source, 'threads', action === 'check' ? { action: 'watched' } : parsed.data))
+    // Only this owner endpoint can authorize parking an idle sign-in view.
+    // Never accept that permission as a field in the request body.
+    const params = action === 'check' ? { action: 'watched' }
+      : action === 'connect' && manifest.verificationView && (await browserPermissions(event)).canControl
+        ? { ...parsed.data, allowLoginHandoff: true }
+        : parsed.data
+    const result = output.safeParse(await invokeSource(source, 'threads', params))
     if (!result.success) return { status: 'invalid_response' }
-    if (action==='checkImages') return {status:result.data.status,imageAccess:result.data.imageAccess}
-    if (result.data.status === 'signed_out' || result.data.status === 'verification') clearPlayback(source)
+    if (result.data.status === 'signed_out' || result.data.status === 'verification') {
+      clearPlayback(source)
+      forgetThreadMedia(source)
+    }
     if (result.data.status === 'ok' && ['check', 'connect', 'disconnect'].includes(action)) {
       await recordForumSession(manifest.id, action !== 'disconnect')
     }
     if (result.data.status !== 'ok') return {status:result.data.status}
-    if (action === 'preview') {
+    if (parsed.data.action === 'preview') {
       const preview = readForumPreview(result.data.preview)
+      if (preview) offerPreviewMedia(source,parsed.data.token,preview)
       return preview ? {status:'ok',preview} : {status:'invalid_response'}
     }
     if (parsed.data.action === 'thread') {
       const thread = readForumPage(result.data.thread, parsed.data.id)
-      return thread ? {status:'ok', thread} : {status:'invalid_response'}
+      if (!thread) return {status:'invalid_response'}
+      offerThreadMedia(manifest,thread)
+      return {status:'ok',thread,collection:await threadCollection(source,thread.id).catch(()=>undefined)}
     }
     if (action !== 'watched' && action !== 'search') return {status:'ok'}
     return result.data.rows ? {status:'ok', rows: result.data.rows, next: result.data.next} : { status: 'invalid_response' }

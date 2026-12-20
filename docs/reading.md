@@ -6,7 +6,7 @@ Opening a saved book shows its directory and what is on the host. Downloads are 
 
 ## Download chapters
 
-On a source or library entry, use the download arrow to queue the title. For a smaller selection, use the chapter or page actions. **Workspace** shows progress. When downloads are present, the removal action asks for confirmation. Your bookmark stays in the library.
+On a source or library entry, use the download arrow to queue the title. For a smaller selection, use the chapter or page actions. **Workspace** shows progress. When downloads are present, the removal action asks for confirmation. Your bookmark stays in the library. Deleting backed-up downloads also schedules their R2 copies for deletion after three days. [Cloud Bin](hosting.md#cloud-bin) lets you keep those copies.
 
 In a page-based manga or ZIP archive, Inkrail shows the first **21 thumbnails**. Use **Show all** to expand a longer index and **Show fewer** to return to the preview. The reader always has access to every page.
 
@@ -23,6 +23,10 @@ When translation workers are enabled, saving a novel in another language queues 
 Chapter translation is separate. Open a chapter to switch languages or queue the missing text where translation is available. See [Workspace](workspace.md) for progress.
 
 <img src="../public/docs-media/reader.webp" width="238" alt="Indonesian reader with original language controls">
+
+## Dictionary and character art
+
+Choose **Dictionary** beside **Chapters** to search a novel’s entries. The [dictionary guide](character-art.md) explains how completed chapters determine which names, descriptions and illustrations you see.
 
 ## Offline library and EPUB
 

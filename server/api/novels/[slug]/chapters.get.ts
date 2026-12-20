@@ -2,12 +2,14 @@ import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import prisma from '~/server/lib/prisma'
 import { cachedNovelDirectory } from '~/server/services/novel-directory'
+import { targetFor } from '~/server/services/dictionary/language'
+import { localizeChapterTitles } from '~/server/services/dictionary/store'
 
 export default defineEventHandler(async event => {
   const query = z.object({ q: z.string().max(300).default(''), filter: z.enum(['all','ready','untranslated']).default('all'), page: z.coerce.number().int().min(1).max(10000).optional(), selection: z.enum(['waiting']).optional() }).parse(getQuery(event))
   const novel = await prisma.novel.findUnique({ where: { slug: getRouterParam(event, 'slug')! }, select: { id: true, targetLanguage: true, mediaType: true, readingProgress: { select: { chapter: { select: { position: true, sourceChapterId: true } } } }, _count: { select: { chapters: true } } } })
   if (!novel || novel.mediaType !== 'NOVEL') throw createError({ statusCode: 404, statusMessage: 'Novel not found' })
-  const language = novel.targetLanguage
+  const language = targetFor(novel.targetLanguage)
   const untranslated: Prisma.ChapterWhereInput = { OR: [{ translations: { none: { targetLanguage: language } } }, { translations: { some: { targetLanguage: language, status: { in: ['NOT_STARTED','FAILED','SOURCE_CHANGED'] } } } }] }
   const q = query.q.trim()
   const positionMatches = /^\d+$/.test(q) ? await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT id FROM Chapter WHERE novelId = ${novel.id} AND CAST(position AS TEXT) LIKE ${'%' + q + '%'}`) : []
@@ -50,5 +52,6 @@ export default defineEventHandler(async event => {
     const byId = new Map(rows.map(x => [x.id, x]))
     items = window.map(x => x.id ? byId.get(x.id) : { id: null, sourceChapterId: x.sourceChapterId, position: x.position, titleOriginal: 'titleOriginal' in x ? x.titleOriginal : '', titleTranslated: null, scrapeStatus: 'NOT_DOWNLOADED', translations: [] })
   }
+  if (language!==novel.targetLanguage) localizeChapterTitles(language,items)
   return { items, total, page, pageCount, pageSize, localCount: novel._count.chapters, directoryCount: novel._count.chapters + missing.length }
 })

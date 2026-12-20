@@ -293,6 +293,10 @@ onMounted(() => {
 
 async function initializeCatalog() {
   saveBrowse({ last: source })
+  if (manifest.value?.mediaType === 'REELS') {
+    await navigateTo({ path: '/sources/' + source + '/explore', query: route.query }, { replace: true })
+    return
+  }
   if (manifest.value?.capabilities?.includes('threads')) return
   // Start a title link on page one, without a previous search's hidden filters.
   const match = metadata.value

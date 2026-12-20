@@ -34,6 +34,7 @@ The screenshots throughout these guides use fictional titles, original covers an
 
 - [Organize your library](library.md) covers shelf views, privacy, filters and restoring a deleted library.
 - [Read and download](reading.md) explains manga sync, translation, offline reading and EPUB.
+- [Dictionary and character art](character-art.md) covers name lookup, chapter references and illustrations.
 - [Workspace and Daily sync](workspace.md) covers background jobs, schedules and worker allocation.
 - [Settings and Apps](hosting.md) explains source sessions, host apps and storage.
 - [Import archives](archives.md) covers ZIP, CBZ, videos and other files.

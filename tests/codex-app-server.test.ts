@@ -17,6 +17,14 @@ afterEach(() => { for (const value of clients.splice(0)) value.close() })
 const run = (value: CodexAppServer, prompt: string, extra = {}) => value.run({ cwd: process.cwd(), prompt, ...extra })
 
 describe('persistent Codex worker', () => {
+  it('checks the host account, lists models and receives device login completion', async () => {
+    const value = client()
+    expect(await value.signedIn()).toBe(true)
+    expect(await value.models()).toEqual([{ id: 'fixture', displayName: 'Test' }])
+    const notice = vi.fn()
+    expect(await value.startLogin(notice)).toMatchObject({ type: 'chatgptDeviceCode', userCode: 'TEST-ONLY' })
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledWith('test-login', true))
+  })
   it('separates first model activity from acknowledgement and subsequent generation', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
@@ -88,6 +96,13 @@ describe('persistent Codex worker', () => {
       delay.mockImplementation(async (ms: number) => { vi.setSystemTime(Date.now() + ms) })
     }
     afterEach(() => { vi.useRealTimers(); delay.mockReset() })
+    it('yields immediately to the router when another eligible provider exists', async () => {
+      simulateTime()
+      const value = client()
+      await expect(run(value, 'limit-forever', { ...structured, checkAccount: true, allowFallback: true })).rejects.toThrow('429')
+      expect(delay).not.toHaveBeenCalled()
+      expect((await run(value, 'next', structured)).threadId).toBe('thread-2')
+    })
     it('backs off a rejected scan, respects Retry-After and keeps the next job in order', async () => {
       simulateTime()
       const value = client()

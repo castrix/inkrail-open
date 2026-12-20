@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { titleLinks } from '~/shared/utils/title-search'
+import { threadOrigin,threadMember,threadPath, type SavedThreadPage } from '~/shared/utils/thread-archive'
+import { mangaPositionKey } from '~/shared/utils/manga-position'
 import { isBridgeSource, sourceLanguage } from '~/shared/utils/tachiyomi'
+import { readerMedia } from '~/shared/utils/reader-media'
 
 const props = defineProps<{ slug?: string; site?: string; bookId?: string }>()
 const saved = Boolean(props.slug)
@@ -22,6 +25,7 @@ const id = computed(() => props.bookId || entry.value?.sourceNovelId)
 const sourcePath = computed(() => '/sources/' + source.value + '/books/' + encodeURIComponent(id.value))
 const progressiveGallery = props.site === 'hitomi' || props.site === 'nhentai'
 const archive = computed(() => source.value === 'archive')
+const forum = computed(()=>archive.value?threadOrigin(entry.value?.sourceNovelId):undefined)
 const book = computed<any>(() => {
   const row = entry.value
   if (!saved || !row) return row
@@ -29,11 +33,12 @@ const book = computed<any>(() => {
   const remote = row.directoryPages?.length && row.sourceSite !== 'ehentai' ? row.directoryPages : null
   const lookup = remote ? new Map<string, any>(local.map((page: any) => [page.sourcePageId, page])) : null
   return {
-    ...row, language: row.sourceLanguage,
+    ...row, language: row.sourceLanguage, forum:forum.value,
     // Avoid copying full local records and building a second index for
     // titles whose local pages already are the directory.
     pages: (remote || local).map((page: any) => ({
       id: page.id, position: page.position, sourcePageId: page.sourcePageId,
+      post:forum.value?threadMember(page.sourcePageId):undefined,
       local: lookup ? lookup.get(page.sourcePageId) : page
     })),
     localNovel: { id: row.id, slug: row.slug, libraries: (row.libraryEntries || []).map((entry: any) => entry.library) }
@@ -146,6 +151,43 @@ async function download(event: MouseEvent, sourcePageIds?: string[], confirmed =
 }
 
 const removal = ref<{ label: string; ids?: string[] } | null>(null)
+const threadRemoval = shallowRef<SavedThreadPage>()
+const archiveControls = ref(false)
+const archiveBulkRemoval = ref(false)
+const archiveVideo = computed<{ id: string; sourcePageId: string } | undefined>(() => {
+  const pages = book.value?.pages
+  if (!saved || !archive.value || forum.value || pages?.length !== 1 || !book.value?.localNovel) return
+  const page = pages[0]
+  if (page.local?.downloadStatus === 'COMPLETED' && readerMedia(page.sourcePageId)?.mediaType === 'video') {
+    return { id: page.id, sourcePageId: page.sourcePageId }
+  }
+})
+const archiveVideoRemoval = shallowRef<{ id: string; sourcePageId: string }>()
+function closeArchiveControls() {
+  archiveVideoRemoval.value = undefined
+  archiveBulkRemoval.value = false
+  archiveControls.value = false
+}
+async function archiveRemoved(remaining: number, text: string) {
+  closeArchiveControls()
+  if (remaining) void refreshArchiveStorage()
+  await threadRemoved(remaining, text)
+}
+function refreshArchiveStorage() {
+  return book.value?.localNovel ? refreshNuxtData('archive-storage-status-' + book.value.localNovel.id) : Promise.resolve()
+}
+async function threadRemoved(remaining: number, text: string) {
+  threadRemoval.value = undefined
+  libraryCache.value = {}
+  if (!remaining) {
+    try { localStorage.removeItem(mangaPositionKey(source.value, id.value)) } catch { /* Storage may be disabled. */ }
+    const query = currentLibrary.value ? { library: currentLibrary.value.id } : undefined
+    await navigateTo({ path: '/library', query }, { replace: true })
+    return
+  }
+  busy.value = true
+  try { await refresh(); message.value = text } finally { busy.value = false }
+}
 async function removed(text: string) {
   removal.value = null
   message.value = text
@@ -170,7 +212,7 @@ onScopeDispose(removeAfterHook)
   </Suspense>
   <div v-else class="title-index mx-auto" :class="saved ? 'max-w-7xl px-3 py-3 sm:px-5 md:py-14' : gallery ? 'max-w-6xl px-3 pb-28 pt-2 sm:px-5 md:pt-10' : 'max-w-4xl px-3 py-2 sm:px-5 sm:py-10'">
     <template v-if="saved">
-      <LibraryBreadcrumbs v-if="book" :title="book.titleOriginal" :library="currentLibrary" media="MANGA" />
+      <LibraryBreadcrumbs v-if="book" :title="book.titleOriginal" :library="currentLibrary" />
       <LoadingSkeleton v-else-if="!error" variant="line" class="mb-6" label="Opening manga" />
     </template>
     <NuxtLink v-else :to="'/sources/' + source" class="inline-flex min-h-11 items-center gap-1 text-sm text-gold"><ActionIcon name="back" /> {{ gallery ? 'Back to results' : 'Browse source' }}</NuxtLink>
@@ -190,24 +232,39 @@ onScopeDispose(removeAfterHook)
     </AppDialog>
     <DownloadRemovalDialog v-if="removal && book?.localNovel" :novel-id="book.localNovel.id" :media="book.mediaType" :site="source" :title="display.titleOriginal"
       :scope="removal" @close="removal = null" @removed="removed" />
+    <ArchiveDownloadControls v-if="(archiveControls || archiveVideoRemoval) && book?.localNovel" :novel-id="book.localNovel.id"
+      :remove-video="archiveVideoRemoval" @close="closeArchiveControls" @removed="archiveRemoved" @policy-changed="refreshArchiveStorage" />
+    <ArchiveBulkDeleteDialog v-if="archiveBulkRemoval && book?.localNovel" :novel-id="book.localNovel.id" @close="closeArchiveControls" @removed="archiveRemoved" />
+    <ThreadFileRemovalDialog v-if="threadRemoval && forum && book?.localNovel" :page="threadRemoval" :pages="book.pages"
+      :title="book.titleOriginal" :novel-id="book.localNovel.id" :shelf="currentLibrary?.name"
+      @close="threadRemoval = undefined" @removed="threadRemoved" />
     <TitleOverview v-if="book" :class="{ 'translation-pending': translating, 'sync-overview': syncSlug && syncAvailable && !archive }" :title="display.titleOriginal" :cover="cover" :description="display.description">
       <template #metadata>
         <NovelLanguageSwitch v-if="supported" :language="language" @select="selectLanguage" />
-        <p v-if="links.creators.length"><TitleSearchLinks :links="links.creators" /></p>
+        <ArchiveStorageSummary v-if="saved && archive && book.localNovel && book.pages.length" :key="book.localNovel.id" :novel-id="book.localNovel.id" />
+        <p v-if="forum" class="text-gold">{{ book.category || forum.source }}</p>
+        <p v-else-if="links.creators.length"><TitleSearchLinks :links="links.creators" /></p>
         <p v-else>Unknown creator</p>
-        <p class="text-muted">{{ [display.sourceStatus, book.sourceName || source, book.repoBadge, book.language && sourceLanguage(book.language)].filter(Boolean).join(' · ') }}</p>
+        <p v-if="forum" class="text-muted">{{ currentLibrary?.name || 'Archive Collection' }}</p>
+        <p v-else class="text-muted">{{ [display.sourceStatus, book.sourceName || source, book.repoBadge, book.language && sourceLanguage(book.language)].filter(Boolean).join(' · ') }}</p>
         <div class="flex flex-wrap items-center gap-1">
           <span v-if="book.contentWarning === 'MIXED'" class="badge badge-muted">Mixed</span>
           <span v-else-if="book.contentRating === 'ADULT'" class="badge badge-bad">18+</span>
-          <span v-if="links.categories.length === 1" class="badge badge-muted"><TitleSearchLinks :links="links.categories" /></span>
+          <span v-if="!forum && links.categories.length === 1" class="badge badge-muted"><TitleSearchLinks :links="links.categories" /></span>
           <span v-else-if="!isManga && !links.categories.length" class="badge badge-muted">{{ book.mediaType }}</span>
           <TitleLibraryAction v-if="!archive" :site="source" :book-id="id" :local-id="book.localNovel?.id" :current="currentLibrary"
             :remembered="rememberedLibrary" :disabled="busy" :loading="libraryLoading" @busy="busy = $event" @changed="changedShelf" />
         </div>
       </template>
       <template v-if="showOptions" #actions>
-        <template v-if="archive">
+        <template v-if="forum">
+          <NuxtLink class="btn btn-quiet" :to="threadPath(forum)" :prefetch="false"><ActionIcon name="browse" /> Open thread</NuxtLink>
+          <NuxtLink class="btn btn-quiet" to="/sources/archive"><ActionIcon name="folder" /> Archives</NuxtLink>
+          <button v-if="saved && book.localNovel" type="button" class="btn btn-quiet" @click="archiveControls = true"><ActionIcon name="folder" /> Storage</button>
+        </template>
+        <template v-else-if="archive">
           <a v-if="book.pages.length" class="btn btn-quiet" :href="'/api/archives/page/' + book.pages[0].id + '/original'"><ActionIcon name="download" hint /> Download original file</a>
+          <button v-if="saved && book.localNovel" type="button" class="btn btn-quiet" @click="archiveControls = true"><ActionIcon name="folder" /> Storage</button>
         </template>
         <template v-else>
           <button v-if="!currentLibrary && preferenceError" class="btn btn-quiet" @click="refreshPreference()"><ActionIcon name="retry" /> Retry library check</button>
@@ -226,7 +283,7 @@ onScopeDispose(removeAfterHook)
         <a v-if="book.mangaAvailability" class="btn btn-primary" :href="book.sourceUrl" target="_blank" rel="noopener noreferrer">
           <ActionIcon name="external" /> View on {{ book.sourceName || source }}
         </a>
-        <MangaContinueLink v-else-if="isManga && (!book.deferredChapters || book.mangaChapters?.length)" :source="source" :book="id" :chapters="book.mangaChapters" :path="readerPath" :label="saved || currentLibrary ? 'Read manga' : 'Read online'" />
+        <MangaContinueLink v-else-if="isManga && (!book.deferredChapters || book.mangaChapters?.length)" :source="source" :book="id" :chapters="book.mangaChapters" :thread-pages="forum ? book.pages : undefined" :path="readerPath" :label="forum?'Open media':saved || currentLibrary ? 'Read manga' : 'Read online'" />
         <NuxtLink v-else-if="book.localNovel && !isManga" :to="'/novels/' + book.localNovel.slug" class="btn btn-primary" aria-label="Open library copy" @click.capture="linkFlight('library', $event)"><ActionIcon name="library" /> Library</NuxtLink>
       </template>
     </TitleOverview>
@@ -236,7 +293,9 @@ onScopeDispose(removeAfterHook)
       <MangaAvailability v-else-if="book.mangaAvailability" :key="id" :directory="book.mangaAvailability"
         :source="source" :language="book.language" />
       <MangaDirectory v-else-if="isManga" :book="book" :show-previews="showPreviews" :reader-path="readerPath" :is-torrent="isTorrentSource"
-        :downloaded="downloaded" :busy="busy || libraryLoading" :complete="Boolean(allSaved)" :preparing="activeAction === 'download-all'" :preparing-id="preparingId" :locked="waiting" @download="download" @remove="removal = $event" />
+        :downloaded="downloaded" :busy="busy || libraryLoading" :complete="Boolean(allSaved)" :preparing="activeAction === 'download-all'" :preparing-id="preparingId" :locked="waiting"
+        :archive-video-id="archiveVideo?.id" :archive-bulk="saved && archive && !archiveVideo" @remove-archive-video="archiveVideoRemoval = archiveVideo" @remove-archive-all="archiveBulkRemoval = true"
+        @download="download" @remove="removal = $event" @remove-thread="threadRemoval = $event" />
       <template v-else>
         <div class="mt-6 flex items-center justify-between gap-2">
           <div><h2 class="font-serif text-xl font-semibold">{{ book.chapters.length }} {{ book.chapters.length === 1 ? 'chapter' : 'chapters' }}</h2>

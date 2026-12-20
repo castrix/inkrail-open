@@ -13,6 +13,8 @@ test('setup accepts Inkrail tables and leaves a shared database untouched', () =
     checkDatabase(path)
     const db = new DatabaseSync(path)
     db.exec('CREATE TABLE Library (id TEXT)')
+    db.exec('CREATE TABLE InkrailR2Deletion (target TEXT, path TEXT, PRIMARY KEY (target, path))')
+    db.exec('CREATE TABLE InkrailR2DeleteProof (target TEXT, path TEXT, PRIMARY KEY (target, path))')
     checkDatabase(path)
     db.exec("CREATE TABLE OtherApplication (id INTEGER); INSERT INTO OtherApplication VALUES (1)")
     db.close()

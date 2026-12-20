@@ -1,8 +1,31 @@
 # Archive Collection
 
-Open **Browse → Sources → Archive Collection**, paste a Filester download page or a direct HTTPS archive URL, and click **Download**. No browser session is needed after the download is queued. Keep the Inkrail server running. Interrupted workers recover persisted jobs when the server starts again. Partial downloads resume when the file server supplies a validator and supports HTTP ranges, otherwise they restart safely.
+Open **Browse → Sources → Archive Collection** and sign in as the owner to import a link. Paste an HTTPS URL and choose **Download**. The job runs on the Inkrail host, so you can close this page. Partial downloads resume when the file server supports HTTP ranges and supplies a validator. Otherwise the worker restarts the download.
 
-Both `filester.me` and `filester.gg` download links are supported. Direct HTTPS video and audio links also use the same background download flow and default library.
+The import field accepts Filester links (`filester.me`, `filester.gg`, `filester.si`), direct archive, image, video and audio links, X/Twitter posts, Instagram posts and reels, and supported Facebook media links, including `fb.watch`. One media item is saved as a file. Multiple items from a social post are saved together in one archive. Select **Offline only** before starting a download to skip cloud backup for its entire file.
+
+**Downloads** shows your latest 100 jobs. Filter by status or search titles, sources and post numbers. The progress bar appears when the total size is known. Use **Retry** for a failed download or **Resume** for a paused one. Open a saved item in the reader or its library page. A forum download links back to the original post as well as the saved thread.
+
+## Session cookies
+
+Public posts often work without signing in. For posts that require access to your own account, open Inkrail over HTTPS or on localhost on the Windows host. Choose **Cookies** in Archive Collection or **Session cookies** in its source details.
+
+1. Select **X**, **Instagram** or **Facebook**. If the link field contains a supported social post, the Cookies button selects that platform automatically.
+2. Choose a Netscape **cookies.txt** file or select **Paste text** and paste the full file, including its header. Use a file for that platform only, up to 512 KB. Only unexpired secure cookies are kept.
+3. Choose **Import cookies**. To change a saved session, choose **Replace cookies**, select the new file or text and confirm the replacement. **Remove** also requires confirmation and affects only the selected platform in Inkrail.
+
+**Saved** means the Windows host has an encrypted copy. Inkrail does not show the stored values or check that a platform still accepts them. Existing saved sessions carry over without another import. Canceling, switching platforms or providing an invalid file leaves the saved session intact.
+
+**Sign in** opens the platform’s own page on this device or in a separate profile on the host PC. Opening the host browser remotely requires **Remote browser control**. Browser sign-in alone does not connect downloads. Inkrail uses only the cookies you explicitly import. Other applications and their sessions stay unchanged.
+
+To enable native social downloads on the host, create an Inkrail-owned Python virtual environment and install the CLI packages:
+
+```powershell
+py -3 -m venv .venv-social
+& .\.venv-social\Scripts\python.exe -m pip install "gallery-dl==1.32.15" "yt-dlp==2026.8.19"
+```
+
+Set `INKRAIL_SOCIAL_PYTHON` to the **absolute** path to that environment's Python executable in the Inkrail worker's environment. On Unix, use `python3 -m venv .venv-social` and `.venv-social/bin/python`. Inkrail uses its bundled FFmpeg unless `INKRAIL_FFMPEG_PATH` is configured. Web platform changes may require updating the CLI versions.
 
 Completed archives automatically appear in **ZIP Library**. This is the archive source's default collection. It does not change the application's default library. Images are naturally sorted by their full paths, including nested folders, and served individually from the saved archive through the existing manga reader. The first image supplies the library cover. The original archive stays under `DATA_DIR/archives`.
 

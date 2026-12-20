@@ -10,9 +10,14 @@ export function unavailableChapter(error: unknown) {
   return sourceCodes(error).includes('CHAPTER_UNAVAILABLE')
 }
 
+export function agentWaiting(error: unknown) {
+  return !!error && typeof error === 'object' && 'code' in error && error.code === 'AI_UNAVAILABLE'
+}
+
 export function jobFailure(error: unknown) {
   const codes = sourceCodes(error)
   const message = error instanceof Error ? error.message : String(error)
+  if (agentWaiting(error)) return { status: 'PENDING', error: message, completedAt: null, startedAt: null }
   if (codes.includes('WAITING_FOR_ACCESS')) {
     return { status:'WAITING_FOR_ACCESS', error:'Verify the source in Settings → Browser sessions.', completedAt:null }
   }

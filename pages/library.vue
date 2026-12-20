@@ -4,12 +4,13 @@ import { pageScroller } from '~/shared/utils/page-scroll'
 const route = useRoute()
 const router = useRouter()
 const stringValue = (input: unknown) => typeof input === 'string' ? input : ''
-const validMedia = (input: unknown): 'all' | 'NOVEL' | 'MANGA' => ['NOVEL', 'MANGA'].includes(stringValue(input)) ? stringValue(input) as 'NOVEL' | 'MANGA' : 'all'
-const defaultView = (media: string): 'list' | 'grid' => media === 'MANGA' ? 'grid' : 'list'
+type MediaFilter = 'all' | 'NOVEL' | 'MANGA' | 'REELS'
+const validMedia = (input: unknown): MediaFilter => ['NOVEL', 'MANGA', 'REELS'].includes(stringValue(input)) ? input as MediaFilter : 'all'
+const defaultView = (media: string): 'list' | 'grid' => media === 'MANGA' || media === 'REELS' ? 'grid' : 'list'
 
 const activeLibraryId = ref(stringValue(route.query.library) || 'all')
 const query = ref(stringValue(route.query.q))
-const mediaFilter = ref<'all' | 'NOVEL' | 'MANGA'>(validMedia(route.query.media))
+const mediaFilter = ref<MediaFilter>(validMedia(route.query.media))
 const authorFilter = ref(stringValue(route.query.author))
 const languageFilter = ref(stringValue(route.query.language))
 const tagFilter = ref(stringValue(route.query.tag))
@@ -60,7 +61,9 @@ const progressMessage = ref('')
 let messageTimer: ReturnType<typeof setTimeout> | undefined
 function downloadUpdated(message: string, removed: boolean) {
   const title = actionsFor.value
-  if (removed && title) title[title.mediaType === 'MANGA' ? 'downloadedPageCount' : 'scrapedCount'] = 0
+  if (removed && title?.sourceSite === 'archive') {
+    void Promise.all([refreshLibrary(), refreshLibraries()])
+  } else if (removed && title) title[title.mediaType !== 'NOVEL' ? 'downloadedPageCount' : 'scrapedCount'] = 0
   checkProgress = true
   actionsFor.value = null
   progressMessage.value = message
@@ -131,13 +134,13 @@ const filtered = computed(() => browseMode.value === 'pages'
 // The first poll covers a quick job that completed between navigation and the
 // worker badge refreshing. When a queue drains, take one last reading.
 const activeWorkers = useState<number | null>('active-workers', () => null)
-const cards = ref<HTMLElement[]>([])
+const shelfBooks = ref<HTMLElement>()
 let checkProgress = true
 watch([activeWorkers, activeLibraryId, libraryPage], () => { checkProgress = true })
 type Totals = { total: number; completed: number }
 useVisiblePolling(async () => {
   if (pending.value || (!checkProgress && !activeWorkers.value)) return
-  const nearby = new Set(cards.value.filter((el: HTMLElement) => {
+  const nearby = new Set([...(shelfBooks.value?.querySelectorAll<HTMLElement>('[data-book-id]') ?? [])].filter((el: HTMLElement) => {
     const rect = el.getBoundingClientRect()
     return rect.bottom >= -200 && rect.top <= window.innerHeight + 200
   }).map((el: HTMLElement) => el.dataset.bookId))
@@ -148,11 +151,11 @@ useVisiblePolling(async () => {
     const ids = batch.map((item: any) => item.id).join(',')
     const counts = await ofetch<Record<string, { pages?: Totals; chapters?: Totals }>>('/api/library/download-counts', { query: { ids, totals: 1 }, cache: 'no-store' })
     for (const item of batch) {
-      const manga = item.mediaType === 'MANGA'
-      const count = counts[item.id]?.[manga ? 'pages' : 'chapters']
+      const visual = item.mediaType !== 'NOVEL'
+      const count = counts[item.id]?.[visual ? 'pages' : 'chapters']
       if (!count) continue
       item.chapterCount = count.total
-      item[manga ? 'downloadedPageCount' : 'scrapedCount'] = count.completed
+      item[visual ? 'downloadedPageCount' : 'scrapedCount'] = count.completed
     }
   }
   checkProgress = Boolean(activeWorkers.value)
@@ -165,6 +168,13 @@ const mangaTags = computed<string[]>(() => response.value?.facets?.tags || [])
 const hasFilters = computed(() => Boolean(query.value || mediaFilter.value !== 'all' || authorFilter.value || languageFilter.value || tagFilter.value))
 const hiddenShelf = computed(() => !hasFilters.value && selectedLibrary.value?.visibleCount === 0 &&
   selectedLibrary.value._count.novels > 0)
+// A partly hidden shelf keeps its normal grid. Give it the same way back to
+// Display settings as the empty state, without naming the hidden category.
+const hiddenCount = computed(() => {
+  const shelf = selectedLibrary.value
+  if (isAll.value || adultTitles.value || !shelf?.visibleCount || hasFilters.value) return 0
+  return Math.max(0, shelf._count.novels - shelf.visibleCount)
+})
 const pickerOpen = ref(false)
 async function updateShelves(switchTo?: string, rename?: { id: string, name: string }) {
   if (rename) {
@@ -183,14 +193,24 @@ async function updateShelves(switchTo?: string, rename?: { id: string, name: str
   }
 }
 
+useThreadShelfUpdates(async () => {
+  // Keep a reader's place when they have paged far into a collection.
+  if (libraryPage.value > 1 || novels.value.length > libraryPageSize || loadingMore.value) {
+    clearCache()
+    await refreshLibraries()
+    return
+  }
+  await updateShelves()
+})
+
 function downloadCount(novel: any) {
-  return novel.mediaType === 'MANGA' ? novel.downloadedPageCount : novel.scrapedCount
+  return novel.mediaType !== 'NOVEL' ? novel.downloadedPageCount : novel.scrapedCount
 }
 
-function setMedia(media: 'all' | 'NOVEL' | 'MANGA') {
+function setMedia(media: MediaFilter) {
   mediaFilter.value = media
   viewMode.value = shelfView()
-  if (media !== 'MANGA') { authorFilter.value = ''; languageFilter.value = ''; tagFilter.value = '' }
+  authorFilter.value = ''; languageFilter.value = ''; tagFilter.value = ''
 }
 
 function selectLibrary(libraryId: string) {
@@ -334,6 +354,10 @@ async function moveBookmark(event: MouseEvent) {
     <p v-if="libraryError && !creating" role="alert" class="mb-3 text-sm text-[#efa58b]">{{ libraryError }}</p>
     <section class="collection-search">
       <label class="search-box"><ActionIcon name="search" /><input v-model="query" type="search" enterkeyhint="search" aria-label="Search your library" class="field" placeholder="Search library" @keydown.enter="($event.target as HTMLInputElement).blur()" /></label>
+      <NuxtLink v-if="hiddenCount" to="/settings#display" :prefetch="false" class="inline-flex min-h-11 shrink-0 items-center text-xs font-medium text-gold"
+        :aria-label="hiddenCount + (hiddenCount === 1 ? ' title hidden' : ' titles hidden') + ' · Display settings'">
+        <span class="inline-flex items-center gap-0.5 rounded-lg bg-[var(--accent-soft)] px-2 py-1.5">{{ hiddenCount }} hidden <ActionIcon name="next" /></span>
+      </NuxtLink>
       <button class="icon-button" :class="{ applied: hasFilters || allFiltersActive }" aria-label="Library options" :title="isAll ? 'All filters' : 'Library options'" aria-haspopup="dialog" @click="filtersOpen = true"><ActionIcon name="filter" hint /></button>
     </section>
     <div v-if="(hasFilters || allFiltersActive) && response?.total !== 0" class="flex items-center justify-between gap-2 text-sm text-muted">
@@ -360,11 +384,11 @@ async function moveBookmark(event: MouseEvent) {
       </div>
       <fieldset><legend class="mb-2">Page navigation</legend><BrowseModeToggle v-model="browseMode" /></fieldset>
       <div class="library-facets">
-        <label>Format<select aria-label="Format" :value="mediaFilter" class="field mt-1" @change="setMedia(($event.target as HTMLSelectElement).value as any)"><option value="all">All formats</option><option value="NOVEL">Novels</option><option value="MANGA">Manga</option></select></label>
+        <label>Format<select aria-label="Format" :value="mediaFilter" class="field mt-1" @change="setMedia(($event.target as HTMLSelectElement).value as any)"><option value="all">All formats</option><option value="NOVEL">Novels</option><option value="MANGA">Manga</option><option value="REELS">Reels</option></select></label>
         <template v-if="mediaFilter !== 'NOVEL'">
-          <label>Manga author<select v-model="authorFilter" class="field mt-1"><option value="">Any</option><option v-for="author in mangaAuthors" :key="author">{{ author }}</option></select></label>
-          <label>Manga language<select v-model="languageFilter" class="field mt-1"><option value="">Any</option><option v-for="language in mangaLanguages" :key="language">{{ language }}</option></select></label>
-          <label>Manga tag<select v-model="tagFilter" class="field mt-1"><option value="">Any</option><option v-for="tag in mangaTags" :key="tag">{{ tag }}</option></select></label>
+          <label>{{ mediaFilter === 'MANGA' ? 'Manga author' : 'Creator' }}<select v-model="authorFilter" class="field mt-1"><option value="">Any</option><option v-for="author in mangaAuthors" :key="author">{{ author }}</option></select></label>
+          <label>{{ mediaFilter === 'MANGA' ? 'Manga language' : 'Language' }}<select v-model="languageFilter" class="field mt-1"><option value="">Any</option><option v-for="language in mangaLanguages" :key="language">{{ language }}</option></select></label>
+          <label>{{ mediaFilter === 'MANGA' ? 'Manga tag' : 'Tag' }}<select v-model="tagFilter" class="field mt-1"><option value="">Any</option><option v-for="tag in mangaTags" :key="tag">{{ tag }}</option></select></label>
         </template>
       </div>
       <div class="filter-actions"><button class="btn btn-quiet" @click="clearFilters"><ActionIcon name="clear" /> Clear filters</button><button class="btn btn-primary" @click="filtersOpen = false"><ActionIcon name="check" /> {{ pending ? 'Updating…' : 'Show ' + (response?.total ?? 0) + (response?.total === 1 ? ' title' : ' titles') }}</button></div>
@@ -372,26 +396,25 @@ async function moveBookmark(event: MouseEvent) {
     <p v-if="fetchError" role="alert" class="mb-4 text-sm text-[#efa58b]">{{ fetchError }} <button class="underline" @click="retry"><ActionIcon name="retry" /> Retry</button></p>
     <p v-if="pending && filtered.length" role="status" class="sr-only">Updating titles…</p>
     <LoadingSkeleton v-if="!fetchError && (!response || (pending && !filtered.length))" label="Opening your library" :variant="viewMode === 'list' ? 'book-list' : 'books'" :count="9" class="shelf-loading" />
-    <section v-else-if="filtered.length" class="shelf-books" :aria-busy="pending" :class="viewMode" :aria-label="`${response?.total} titles`">
-      <article v-for="novel in filtered" :key="novel.id" ref="cards" :data-book-id="novel.id" class="shelf-book">
-        <NuxtLink no-prefetch :to="novel.mediaType === 'MANGA' ? `/manga/${novel.slug}` : `/novels/${novel.slug}`" class="book-link">
-          <BookCover :src="novel.coverUrl" :title="novel.titleOriginal" class="book-art" />
-          <div class="book-copy">
-            <div class="book-kind">
+    <section v-else-if="filtered.length" ref="shelfBooks" class="shelf-books" :aria-busy="pending" :class="viewMode" :aria-label="`${response?.total} titles`">
+      <ShelfBookCard v-for="novel in filtered" :key="novel.id" :id="novel.id"
+        :to="novel.mediaType === 'REELS' ? '/reels/' + novel.slug + '?view=grid' : novel.mediaType === 'MANGA' ? `/manga/${novel.slug}` : `/novels/${novel.slug}`"
+        :cover="novel.coverUrl" :cover-title="novel.titleOriginal" :title="novel.titleTranslated || novel.titleOriginal"
+        @options="actionsFor = novel">
+        <template #kind>
               <span v-if="novel.contentRating === 'ADULT'" class="text-[#ff9b9b]">18+</span>
-              <span>{{ novel.mediaType === 'MANGA' ? 'Manga' : 'Novel' }}</span>
-              <span v-if="novel.category" class="truncate">{{ novel.category }}</span>
-              <span v-if="novel.sourceStatus" class="truncate">{{ novel.sourceStatus }}</span>
-            </div>
-            <h2 class="line-clamp-2">{{ novel.titleTranslated || novel.titleOriginal }}</h2>
-            <p class="creator truncate">{{ novel.author || 'Unknown creator' }}<template v-if="viewMode === 'list' && novel.libraries.length"> · {{ novel.libraries.map((item: any) => item.name).join(', ') }}</template></p>
+              <span>{{ novel.threadSource ? 'Thread' : novel.mediaType === 'REELS' ? 'Reels' : novel.mediaType === 'MANGA' ? 'Manga' : 'Novel' }}</span>
+              <span v-if="novel.category && !novel.threadSource" class="truncate">{{ novel.category }}</span>
+              <span v-if="novel.sourceStatus && !novel.threadSource" class="truncate">{{ novel.sourceStatus }}</span>
+        </template>
+        <p class="creator truncate">{{ novel.mediaType === 'REELS' ? novel.chapterCount + (novel.chapterCount === 1 ? ' saved clip' : ' saved clips') : novel.threadSource || novel.author || 'Unknown creator' }}<template v-if="viewMode === 'list' && novel.libraries.length"> · {{ novel.libraries.map((item: any) => item.name).join(', ') }}</template></p>
             <div class="download-info" :class="{ complete: novel.chapterCount && downloadCount(novel) === novel.chapterCount }">
-              <ActionIcon name="download" /><span>{{ downloadCount(novel) }}/{{ novel.chapterCount }} {{ novel.mediaType === 'MANGA' ? 'pages' : 'chapters' }}<span class="sr-only"> downloaded</span></span>
+              <ActionIcon name="download" />
+              <span v-if="novel.mediaType === 'REELS'">{{ downloadCount(novel) }} downloaded</span>
+              <span v-else-if="novel.threadSource">{{ downloadCount(novel) }} {{ downloadCount(novel) === 1 ? 'file' : 'files' }}<span class="sr-only"> downloaded</span></span>
+              <span v-else>{{ downloadCount(novel) }}/{{ novel.chapterCount }} {{ novel.mediaType === 'MANGA' ? 'pages' : 'chapters' }}<span class="sr-only"> downloaded</span></span>
             </div>
-          </div>
-        </NuxtLink>
-        <button class="shelf-actions" :aria-label="`Options for ${novel.titleTranslated || novel.titleOriginal}`" @click="actionsFor = novel"><ActionIcon name="more" hint /></button>
-      </article>
+      </ShelfBookCard>
     </section>
     <LibraryEmpty v-else-if="!fetchError" :all="isAll" :filtered="hasFilters" :hidden="hiddenShelf"
       :display-limited="displayLimited" :fresh="isAll && !hasFilters && !!libraries && libraries.every(s => s.isDefault && !s._count.novels)"

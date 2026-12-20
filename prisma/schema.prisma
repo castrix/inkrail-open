@@ -343,6 +343,28 @@ model Bookmark {
   @@index([chapterId])
 }
 
+// These two tables belong to the library database so download removal
+// and its R2 queue entries can commit together. Keep them across setup runs.
+model InkrailR2Deletion {
+  target   String
+  path     String
+  attempts Int    @default(0)
+  next     BigInt @default(0)
+  issue    String @default("")
+
+  @@id([target, path])
+}
+
+model InkrailR2DeleteProof {
+  target  String
+  path    String
+  novelId String
+  etag    String
+  bytes   BigInt
+
+  @@id([target, path])
+}
+
 model ReaderSettings {
   id           Int      @id @default(1)
   theme        String   @default("sepia")

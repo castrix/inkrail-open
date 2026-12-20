@@ -13,6 +13,7 @@ import { catalogFromLibrary, localLibrary, openLibrary } from '../server/service
 import { backupAllowed, hostWriter, mounted, registerWriter, setupDb, setupStatus, type TaskControl } from '../server/services/cloud-setup-state'
 import { inspectBackup, publishIndex, runSetup } from '../server/services/cloud-backup'
 import { sampleLibrary } from './fixtures/cloud-library'
+import { setArchiveBackupExcluded } from '../server/services/archive-backup-policy'
 
 vi.mock('../server/lib/prisma', () => ({ default: { scrapeJob: { findMany: async () => [] } } }))
 let root: string, template: string, dir: string, state: DatabaseSync
@@ -156,6 +157,27 @@ it('enrolls an empty location only after confirmation and blocks account changes
   expect(await baiduSettings()).toMatchObject({ paused:false, initialPending:true })
   expect(backupAllowed('baidu',remote.target,false)).toBe(true)
   expect(backupAllowed('baidu',sha('different'),true)).toBe(false)
+})
+
+it('skips new offline archive files while preserving already backed-up ones in a new index', async () => {
+  const { remote, replace } = await cloud()
+  replace(null)
+  registerWriter(state, remote.provider, remote.target)
+  const old = 'archives/previous.archive', local = 'archives/not-uploaded.mp4'
+  await mkdir(dirname(join(dir,old)), {recursive:true})
+  await writeFile(join(dir,old), 'old')
+  const db = await r2Database()
+  const { fingerprint } = await import('../server/services/download-inventory')
+  db.prepare('INSERT INTO copies VALUES(?,?,?,?,?,?)').run(remote.target,old,await fingerprint(join(dir,old)),3,'149603e6c03516362a8da23f624db945','application/octet-stream')
+  db.close()
+  await publishIndex(state,remote,task)
+  setArchiveBackupExcluded(old,true)
+  setArchiveBackupExcluded(local,true)
+  await writeFile(join(dir,local),'kept on this PC')
+  await publishIndex(state,remote,task)
+  const catalog = await unpackCatalog((await remote.index())!.data, remote.provider)
+  expect(catalog.files.map(file => file.path)).toEqual([old])
+  expect(remote.read).not.toHaveBeenCalled()
 })
 
 it('publishes only verified files, removes token parameters and refuses foreign indexes', async () => {

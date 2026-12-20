@@ -19,7 +19,7 @@ const { data, pending: listing, error, refresh } = useLazyFetch<any>('/api/libra
   watch: [visibility],
   query: computed(() => ({ view: 'public', libraryId: library.value || undefined, q: search.value, stats: '0', summary: '0' }))
 })
-const books = computed<any[]>(() => (data.value?.items || []).filter((item: any) => item.sourceSite !== 'archive'))
+const books = computed<any[]>(() => (data.value?.items || []).filter((item: any) => item.sourceSite !== 'archive' && item.mediaType !== 'REELS'))
 const alternatives = computed(() => props.sources.filter(s => !s.builtIn && s.id !== book.value?.sourceSite && s.mediaType === book.value?.mediaType).sort(sourceOrder))
 const from = computed(() => book.value?.libraries?.find((l: any) => l.id === library.value) || book.value?.libraries?.[0])
 function clear() {

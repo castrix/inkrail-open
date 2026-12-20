@@ -2,7 +2,10 @@ import { z } from 'zod'
 
 const ref = z.string().min(1).max(500)
 const url = z.string().url().refine(value => ['http:', 'https:'].includes(new URL(value).protocol))
-const pageSchema = z.object({ sourcePageId: ref, sourceUrl: url, thumbnailUrl: url, position: z.number().int().positive() })
+const pageSchema = z.object({ sourcePageId: ref, sourceUrl: url, thumbnailUrl: url, thumbnailCrop: z.object({
+  left: z.number().int().min(0).max(32768), top: z.number().int().min(0).max(32768),
+  width: z.number().int().min(1).max(2048), height: z.number().int().min(1).max(2048)
+}).optional(), position: z.number().int().positive() })
 
 export function parseSourcePages(input: unknown) {
   const pages = z.array(pageSchema).parse(input)

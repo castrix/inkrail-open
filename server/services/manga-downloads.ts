@@ -38,7 +38,7 @@ export function mangaPageStates<T extends { id?: string, sourcePageId: string, d
   return pages.map(page => waiting(page) && !scope.owns(page) ? { ...page, downloadStatus: 'NOT_DOWNLOADED' } : page)
 }
 
-type SavedTitle = Pick<Novel, 'id' | 'slug' | 'sourceSite' | 'sourceNovelId'>
+type SavedTitle = Pick<Novel, 'id' | 'slug' | 'sourceSite' | 'sourceNovelId'> & { mediaType?: string }
 type Scope = { all: true } | { sourcePageIds: string[] }
 export function managedDownloadPath(novel: SavedTitle, stored: string, wholeTitle: boolean) {
   const { path, archived } = storedMediaReference(stored)
@@ -49,8 +49,8 @@ export function managedDownloadPath(novel: SavedTitle, stored: string, wholeTitl
         !/\.(zip|cbz|7z|cb7|rar|cbr|tar)$/i.test(path)) throw unsafe()
   } else {
     const folder = resolve(novelDirectory(novel), 'pages')
-    if (!inside(resolve(dataRoot(), 'library'), folder) || relative(folder, dirname(path)) ||
-        !/^\d{6,}\.(?:jpe?g|png|webp|gif|avif)$/i.test(basename(path))) throw unsafe()
+    const file = novel.mediaType === 'REELS' ? /^\d{6,}\.mp4$/i : /^\d{6,}\.(?:jpe?g|png|webp|gif|avif)$/i
+    if (!inside(resolve(dataRoot(), 'library'), folder) || relative(folder, dirname(path)) || !file.test(basename(path))) throw unsafe()
   }
   return path
 }
@@ -65,7 +65,7 @@ export async function deleteMangaDownloads(novelId: string, scope: Scope) {
     const novel = await tx.novel.findUnique({ where: { id: novelId }, select: {
       id: true, slug: true, sourceSite: true, sourceNovelId: true, mediaType: true, coverPath: true, scrapeJobs: downloadJobs
     } })
-    if (!novel || novel.mediaType !== 'MANGA') throw createError({ statusCode: 404, statusMessage: 'Manga not found' })
+    if (!novel || !['MANGA', 'REELS'].includes(novel.mediaType)) throw createError({ statusCode: 404, statusMessage: 'Title not found' })
     if (novel.sourceSite === 'archive') throw unsafe()
     if (novel.sourceSite === 'ehentai' && !whole) throw createError({ statusCode: 409, statusMessage: 'Delete the complete torrent download together.' })
     if (novel.scrapeJobs.length) {

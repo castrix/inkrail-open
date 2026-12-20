@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { reelLink, reelTarget } from '~/shared/utils/reels'
 import { sourceLanguage, sourceOrder } from '~/shared/utils/tachiyomi'
 const sourceLabel = (s: any) => [s.name, s.repoBadge, s.bridge && sourceLanguage(s.language)].filter(Boolean).join(' · ')
 const route = useRoute()
@@ -46,9 +47,9 @@ async function clearFilters() {
   submitted.value = ''
   await navigateTo('/search', { replace: true })
 }
-function sourcePath(item: any) { return `/sources/${item.sourceSite}/books/${encodeURIComponent(item.sourceNovelId)}` }
-function sourceCoverPath(item: any) { return item.coverUrl ? `/api/sources/${item.sourceSite}/cover/${encodeURIComponent(item.sourceNovelId)}` : null }
-function sourceBrowsePath(group: any) { return { path: `/sources/${group.id}`, query: submitted.value ? { q: submitted.value } : {} } }
+function sourcePath(item: any) { return item.reel ? reelLink(item.sourceSite, reelTarget('clip', item.sourceNovelId)) : `/sources/${item.sourceSite}/books/${encodeURIComponent(item.sourceNovelId)}` }
+function sourceCoverPath(item: any) { return item.reel && item.hasPoster ? '/api/sources/' + item.sourceSite + '/reels/media/' + encodeURIComponent(item.sourceNovelId) + '?quality=poster' : item.coverUrl ? `/api/sources/${item.sourceSite}/cover/${encodeURIComponent(item.sourceNovelId)}` : null }
+function sourceBrowsePath(group: any) { return group.mediaType === 'REELS' ? { path: '/sources/' + group.id + '/explore', query: { q: submitted.value } } : { path: `/sources/${group.id}`, query: submitted.value ? { q: submitted.value } : {} } }
 
 </script>
 
@@ -87,7 +88,7 @@ function sourceBrowsePath(group: any) { return { path: `/sources/${group.id}`, q
         <p v-if="localError" role="alert">Could not search your library. <button class="text-gold" @click="retryLocal()">Retry</button></p>
         <LoadingSkeleton v-else-if="localPending || !localData" :count="1" variant="book-list" label="Searching your library" class="local-rail" />
         <div v-else-if="localData?.local?.length" class="local-rail flex snap-x gap-3 overflow-x-auto pb-2">
-          <NuxtLink v-for="item in localData.local" :key="item.id" :to="item.mediaType === 'MANGA' ? `/manga/${item.slug}` : `/novels/${item.slug}`" class="surface flex w-[17rem] shrink-0 snap-start gap-3 rounded-xl p-2.5 sm:w-[20rem]"><BookCover :src="item.coverUrl" :title="item.titleOriginal" class="h-20 w-14 shrink-0 rounded-lg object-cover" /><div class="min-w-0 py-1"><span class="text-[9px] font-bold uppercase tracking-wide text-gold">{{ item.mediaType }}</span><h3 class="mt-1 line-clamp-2 font-serif text-sm font-semibold">{{ item.titleTranslated || item.titleOriginal }}</h3><p class="mt-1 truncate text-[11px] text-muted">{{ item.author || item.sourceSite }}</p></div></NuxtLink>
+          <NuxtLink v-for="item in localData.local" :key="item.id" :to="item.mediaType === 'REELS' ? '/reels/' + item.slug : item.mediaType === 'MANGA' ? `/manga/${item.slug}` : `/novels/${item.slug}`" class="surface flex w-[17rem] shrink-0 snap-start gap-3 rounded-xl p-2.5 sm:w-[20rem]"><BookCover :src="item.coverUrl" :title="item.titleOriginal" class="h-20 w-14 shrink-0 rounded-lg object-cover" /><div class="min-w-0 py-1"><span class="text-[9px] font-bold uppercase tracking-wide text-gold">{{ item.mediaType }}</span><h3 class="mt-1 line-clamp-2 font-serif text-sm font-semibold">{{ item.titleTranslated || item.titleOriginal }}</h3><p class="mt-1 truncate text-[11px] text-muted">{{ item.author || item.sourceSite }}</p></div></NuxtLink>
         </div>
         <p v-else class="local-rail surface flex items-center rounded-xl p-4 text-sm text-muted">No matching bookmark.</p>
       </section>

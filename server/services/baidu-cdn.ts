@@ -9,6 +9,7 @@ import { baiduDatabase, baiduSettings, fingerprint, sha256, stillMatches, upload
 import { readStoredImage, storedMediaReference } from './archive-files'
 import { dataRoot } from './storage'
 import { readerMedia } from '../../shared/utils/reader-media'
+import { archiveBackupExcluded, archiveStoredExcluded } from './archive-backup-policy'
 
 type Client = ReturnType<typeof baiduClient>
 type SavedLinks = { version: string, links: string[], expires: number }
@@ -65,7 +66,7 @@ function pool(size: number) {
 const publishing = pool(4)
 const locating = pool(8)
 
-async function publish(key: string, stamp: string, prepare: (work: string) => Promise<string>, immutable = false, client = baiduClient()) {
+async function publish(key: string, stamp: string, prepare: (work: string) => Promise<string>, immutable = false, client = baiduClient(), sourcePath = key) {
   const [account, settings] = await Promise.all([client.account(), baiduSettings()])
   if (!settings.cdn || settings.provider === 'r2') throw createError({ statusCode: 409, statusMessage: 'Delivery setting changed. Reload this page.' })
   const identity = JSON.stringify([dataRoot(), account, key])
@@ -86,6 +87,7 @@ async function publish(key: string, stamp: string, prepare: (work: string) => Pr
           if (digest !== prior?.digest) {
             const state = await baiduSettings()
             if (state.paused || !state.cdn) throw createError({ statusCode: 503, statusMessage: 'File awaits Baidu sync' })
+            if (archiveBackupExcluded(sourcePath)) throw createError({ statusCode: 409, statusMessage: 'This file is kept offline.' })
             db.prepare('DELETE FROM uploaded WHERE account=? AND path=?').run(account, key)
             await client.upload(path, remote)
           }
@@ -132,14 +134,16 @@ export async function baiduSpeedTestFile() {
   }
 }
 
+// Offline-only policy covers both scheduled backups and on-demand CDN uploads.
 export async function storedCdnUrl(stored: string, poster = false) {
   return (await storedCdnLinks(stored, poster))[0]!
 }
 
 export async function storedCdnLinks(stored: string, poster = false) {
-  const client = baiduClient()
   const ref = storedMediaReference(stored)
   const key = storageKey(dataRoot(), ref.path)
+  if (archiveBackupExcluded(key)) return []
+  const client = baiduClient()
   let stamp: string
   try {
     storageKey(await realpath(dataRoot()), await realpath(ref.path))
@@ -166,7 +170,7 @@ export async function storedCdnLinks(stored: string, poster = false) {
       await copyFile(await playableMediaPath(stored), target)
     }
     return target
-  }, true, client)
+  }, true, client, key)
 }
 
 export async function sourceCdnUrl(identity: string, url: string, load: () => Promise<Buffer>) {
@@ -181,6 +185,7 @@ export async function sourceCdnUrl(identity: string, url: string, load: () => Pr
 }
 
 export async function libraryCoverCdnUrl(stored: string) {
+  if (archiveStoredExcluded(stored)) return null
   const ref = storedMediaReference(stored)
   let stamp: string
   try {
@@ -199,7 +204,7 @@ export async function libraryCoverCdnUrl(stored: string) {
       const path = join(work, name)
       await sharp(image.body).rotate().resize({ width: 384, height: 576, fit: 'inside', withoutEnlargement: true }).webp({ quality: 76 }).toFile(path)
       return path
-    }, true)
+    }, true, undefined, storageKey(dataRoot(), ref.path))
     return links[0]!
   } catch (error: any) {
     if (error.statusCode !== 503) throw error

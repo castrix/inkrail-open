@@ -8,6 +8,7 @@ import { dataRoot } from './storage'
 import { baiduClient } from './baidu-client'
 import { BaiduError } from './baidu-transport'
 import { downloadFiles, downloadFolders, sha256, stillMatches, uploadStamp } from './download-inventory'
+import { archiveBackupExcluded, archiveBackupPaths } from './archive-backup-policy'
 export { downloadEntries, fingerprint, sha256, stillMatches, uploadStamp } from './download-inventory'
 
 export async function baiduDatabase() {
@@ -88,11 +89,12 @@ export async function runBaiduSync(now = new Date(), adapter: Pick<ReturnType<ty
     const save = db.prepare('INSERT OR REPLACE INTO uploaded VALUES(?,?,?,?)')
     const invalidate = db.prepare('DELETE FROM uploaded WHERE account=? AND path=?')
     const root = dataRoot()
+    const offline = archiveBackupPaths()
     let uploaded = 0, failed = 0
     let firstError = ''
     if (baseline) {
       let count = 0
-      for (const folder of downloadFolders) for await (const _ of downloadFiles(root, folder)) count++
+      for (const folder of downloadFolders) for await (const path of downloadFiles(root, folder)) if (!offline.has(path)) count++
       db.prepare('UPDATE initial_backup SET total=?,checked=0 WHERE id=1').run(count)
     }
     type Transfer = { path: string, local: string, stamp: string, digest: string }
@@ -110,10 +112,13 @@ export async function runBaiduSync(now = new Date(), adapter: Pick<ReturnType<ty
       if (!firstError) firstError = `${path}: ${error instanceof Error ? error.message : 'Upload failed'}`
     }
     async function transfer(batch: Transfer[]) {
+      batch = batch.filter(file => !archiveBackupExcluded(file.path))
+      if (!batch.length) return
       const remote = (file: Transfer) => '/inkrail-open/' + file.path
       let error: unknown
       let confirmed: string[] = []
       try {
+        for (const file of batch) invalidate.run(account, file.path)
         if (batch.length === 1 || !client.uploadGroup) await client.upload(batch[0]!.local, remote(batch[0]!))
         else await client.uploadGroup(batch.map(file => file.local), posix.dirname(remote(batch[0]!)))
       } catch (cause: any) { error = cause; confirmed = cause?.completedPaths || [] }
@@ -143,6 +148,7 @@ export async function runBaiduSync(now = new Date(), adapter: Pick<ReturnType<ty
     try {
       scan: for (const folder of downloadFolders) {
         for await (const path of downloadFiles(root, folder)) {
+          if (offline.has(path)) continue
           if (stopped || !active.get(owner)) break scan
           if (grouped && group.length && posix.dirname(path) !== posix.dirname(group[0]!.path)) await flush()
           try {
@@ -156,7 +162,6 @@ export async function runBaiduSync(now = new Date(), adapter: Pick<ReturnType<ty
               save.run(account, path, stamp, digest)
               checked++
             } else {
-              if (old) invalidate.run(account, path)
               group.push({ path, local, stamp, digest })
               if (!grouped || group.length >= 24) await flush()
             }

@@ -9,6 +9,9 @@ const privateTabs = usePrivateLibraryTabs()
   <div class="settings-page">
     <header><h1>Settings</h1></header>
     <nav aria-label="Settings" class="settings-links">
+      <NuxtLink to="/ai-agents"><NavPortrait name="workspace" /> AI agent settings <ActionIcon name="next" /></NuxtLink>
+      <NuxtLink to="/translation-settings"><NavPortrait name="guide" /> Translation settings <ActionIcon name="next" /></NuxtLink>
+      <NuxtLink to="/https"><NavPortrait name="lock" /> HTTPS by IP <ActionIcon name="next" /></NuxtLink>
       <NuxtLink to="/download-settings"><NavPortrait name="filter" /> Download settings <ActionIcon name="next" /></NuxtLink>
       <NuxtLink to="/repositories"><NavPortrait name="repositories" /> Repositories <ActionIcon name="next" /></NuxtLink>
       <NuxtLink to="/docs"><NavPortrait name="guide" /> Help &amp; docs <ActionIcon name="next" /></NuxtLink>

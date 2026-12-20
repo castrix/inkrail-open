@@ -8,6 +8,7 @@ import prisma from '../lib/prisma'
 import { mangaStreamMetadata } from './manga-stream'
 import { readerMedia, savedPageUrl } from '../../shared/utils/reader-media'
 import { deliverySuffix } from '../../shared/utils/delivery'
+import { threadItemName } from '../../shared/utils/thread-archive'
 
 function localPageMedia(page: { sourcePageId: string, imagePath: string | null }) {
   return readerMedia(page.imagePath?.startsWith('archive:') ? page.sourcePageId : page.imagePath || '') || { mediaType: 'image' as const, contentType: 'image/jpeg' }
@@ -94,7 +95,7 @@ export async function readerManifest(identity: { slug: string, chapter?: string 
     pages: allPages.map(page => {
       const archived = page.downloadStatus === 'COMPLETED' && Boolean(page.imagePath)
       const media = localPageMedia(page)
-      return { sourcePageId: page.sourcePageId, position: page.position, archived, proxied: !archived, ...media, fileName: page.sourcePageId,
+      return { sourcePageId: page.sourcePageId, position: page.position, archived, proxied: !archived, ...media, fileName: threadItemName(page.sourcePageId),
         imageUrl: archived ? savedPageUrl(page, media.mediaType) + delivery(page.imagePath)
           : `/api/manga/stream/${sourceSite}/${encodeURIComponent(sourceNovelId)}/${page.position}` }
     })

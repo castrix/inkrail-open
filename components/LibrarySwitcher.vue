@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ofetch } from 'ofetch'
+import { cloudCount } from '~/shared/utils/cloud-bin'
 
 type Library = {
   id: string
@@ -223,6 +224,27 @@ async function restore(id: string) {
     if (!bin.value?.length) panel.value = 'shelves'
   }, 'Could not restore this library.')
 }
+const route = useRoute()
+const navigation = useCloudBinNavigation()
+const { data: cloud, error: cloudError, status: cloudStatus, refresh: countCloud } = useFetch('/api/settings/cloud/r2-recently-deleted/catalog', {
+  server: false, query: { limit: 0 }, key: 'cloud-bin-index-count', dedupe: 'defer', retry: 0
+})
+const cloudCountValue = computed(() => !cloudError.value && typeof cloud.value?.total === 'number' ? cloud.value.total : null)
+const cloudLocked = computed(() => cloudError.value?.statusCode === 401)
+const cloudSummary = computed(() => {
+  if (cloudLocked.value) return 'Unlock with owner password'
+  if (cloudError.value?.statusCode === 412) return 'Set up Cloudflare R2'
+  if (cloudCountValue.value !== null) return cloudCount(cloudCountValue.value, 'title') + ' in Cloud Bin'
+  return cloudStatus.value === 'pending' ? 'Counting Cloud Bin titles' : 'Count unavailable'
+})
+useVisiblePolling(() => {
+  if (panel.value === 'shelves' && !busy.value && cloudStatus.value !== 'pending') return countCloud()
+}, 30000)
+function openCloud() {
+  if (route.path === '/library') navigation.value.library = route.fullPath
+  navigation.value.catalogScroll = 0
+  emit('close')
+}
 </script>
 
 <template>
@@ -358,13 +380,25 @@ async function restore(id: string) {
     </div>
     <button v-if="panel === 'shelves'" class="bin-link" aria-label="Recycle Bin" aria-describedby="bin-total" :disabled="!!busy" @click="openBin">
       <ShelfBinArt :key="binCount ?? 'pending'" :motion="binMotion" :filled="!!binCount" />
-      Recycle Bin
+      <span class="bin-label">Recycle Bin<small>Libraries on this PC</small></span>
       <span id="bin-total" class="sr-only" role="status">{{ binSummary }}</span>
       <span class="bin-count" :class="{ populated: !!binCount, counting: binCount === null && loading }" aria-hidden="true">
         <span :key="binCount ?? 'pending'">{{ binCount?.toLocaleString() ?? (loading ? '' : '–') }}</span>
       </span>
       <ActionIcon name="next" />
     </button>
+    <NuxtLink v-if="panel === 'shelves'" class="bin-link cloud-bin-link" to="/cloud-bin" no-prefetch
+      aria-label="Cloud Bin" aria-describedby="cloud-total" :aria-disabled="busy ? 'true' : undefined"
+      @click.capture="busy ? $event.preventDefault() : openCloud()">
+      <ShelfBinArt cloud :filled="!!cloudCountValue" />
+      <span class="bin-label">Cloud Bin<small>{{ cloudError ? cloudSummary : 'R2 copies · 3 days' }}</small></span>
+      <span id="cloud-total" class="sr-only" role="status">{{ cloudSummary }}</span>
+      <span class="bin-count cloud-bin-count" :class="{ populated: !!cloudCountValue, counting: cloudCountValue === null && cloudStatus === 'pending' }" aria-hidden="true">
+        <ActionIcon v-if="cloudLocked" name="lock" />
+        <span v-else :key="cloudCountValue ?? 'pending'">{{ cloudCountValue?.toLocaleString() ?? (cloudStatus === 'pending' ? '' : '–') }}</span>
+      </span>
+      <ActionIcon name="next" />
+    </NuxtLink>
   </AppDialog>
 </template>
 
@@ -453,7 +487,12 @@ async function restore(id: string) {
   color:var(--mint); font-size:.94rem; font-weight:580; margin-top:8px;
 }
 .bin-link .bin-art { margin-left:-4px; }
-.bin-link svg:last-child { color:var(--muted); font-size:17px; }
+.bin-label { text-align:left; line-height:1.25; }
+.bin-label small { display:block; margin-top:2px; font-size:.75rem; font-weight:450; color:var(--muted); }
+.library-switcher .cloud-bin-link { margin-top:5px; text-decoration:none; color:#aedbfc; }
+.cloud-bin-link[aria-disabled=true] { opacity:.55; pointer-events:none; }
+.bin-link > svg:last-child { color:var(--muted); font-size:17px; }
+.bin-link:focus-visible { outline-offset:-2px; border-radius:8px; }
 .bin-count {
   display:grid; place-items:center; margin-left:auto; min-width:32px; height:25px; padding:0 9px;
   border-radius:10px; font-size:.82rem; line-height:1; font-weight:650; font-variant-numeric:tabular-nums;
@@ -558,4 +597,14 @@ async function restore(id: string) {
 @keyframes shelf-in { from { opacity:.25; transform:translateY(5px); } }
 @keyframes shelf-spin { to { transform:rotate(1turn); } }
 @keyframes ghost-fade { to { opacity:.52; } }
+.cloud-bin-count.populated { color:#b8e3ff; background:#87bcff1c; box-shadow:inset 0 0 0 1px #8bbfff40; }
+.cloud-bin-count svg { font-size:15px; }
+@media (hover:hover) and (pointer:fine) {
+  .library-switcher .bin-link:hover { background:#ffffff06; }
+  .bin-link:hover > svg:last-child { color:inherit; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .cloud-bin-link { transition:transform .16s var(--ease); }
+  .cloud-bin-link:active { transform:scale(.98); }
+}
 </style>

@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { dictionaryTypes } from '~/shared/utils/dictionary'
 import { titleLinks } from '~/shared/utils/title-search'
+import { representativeSkins } from '~/shared/utils/representative-skins'
 const { data: features, pending: loadingFeatures } = await useLazyFetch('/api/features')
 const props = defineProps<{ slug: string; fromSource?: boolean }>()
 const libraryCache = useState('library-pages-v2', () => ({}))
-const base = `/api/novels/${encodeURIComponent(String(props.slug))}`
+const base = `/api/novels/${encodeURIComponent(String(props.slug))}` as const
 const filter = ref<'all' | 'ready' | 'untranslated'>('all')
 const chapterSearch = ref('')
 const appliedSearch = ref('')
@@ -39,8 +41,17 @@ function changeChapterPage(page: number) {
 }
 const queuing = ref(false)
 const translateMenu = ref<HTMLDetailsElement | null>(null)
+const sourceMenu = ref<HTMLDetailsElement | null>(null)
+function dismissActionMenus(event:Event) {
+  for (const menu of [sourceMenu.value, translateMenu.value]) {
+    if (menu?.open && !menu.contains(event.target as Node)) menu.open = false
+  }
+}
+onMounted(() => document.addEventListener('click', dismissActionMenus, true))
+onBeforeUnmount(() => document.removeEventListener('click', dismissActionMenus, true))
 const notice = ref('')
 const selected = ref<string[]>([])
+const selectionOpen = ref(false)
 const selectionAnchor = ref('')
 const downloading = ref(false)
 const downloadingChapter = ref('')
@@ -72,24 +83,33 @@ useVisiblePolling(async () => {
 }, 3500)
 const dictionaryBusy = ref(false)
 const dictionaryRepairBusy = ref(false)
-const dictionaryOpen = ref(false)
-const dictionaryType = ref<'CHARACTER' | 'PLACE'>('CHARACTER')
-const dictionarySearch = ref('')
-const dictionaryShowAll = ref(false)
-const expandedDictionaryEntries = ref<string[]>([])
+const route = useRoute()
+const router = useRouter()
+const dictionaryOpen = computed(() => route.query.tab === 'dictionary')
+function showDictionary(open:boolean) {
+  if (open === dictionaryOpen.value) return
+  const query = { ...route.query }
+  if (open) query.tab = 'dictionary'
+  else delete query.tab
+  void router.replace({ query })
+}
 const visualBusy = ref('')
 const skinProfileId = ref('')
 const selectedSkinIds = ref<string[]>([])
 const referenceRequest = useLazyFetch<any>(`${base}/reference`, { server: false, immediate: false, watch: false })
 const { data: reference, pending: referencePending, error: referenceError } = referenceRequest
 const activeSkinProfile = computed(() => (reference.value?.characterVisuals || []).find((profile: any) => profile.id === skinProfileId.value) || null)
+type SelectableLook = {id:string,introducedAtPosition:number,locked:boolean,status:string,changeType?:string}
+const availableLooks = computed(():SelectableLook[] =>
+  activeSkinProfile.value?.skins.filter((skin:SelectableLook) => !skin.locked && ['PROPOSED','FAILED'].includes(skin.status)) || [])
+const neededFace=computed(()=>reference.value?.consistent ? availableLooks.value.find((s:SelectableLook)=>s.changeType==='INITIAL') : undefined)
 let visualPoller: ReturnType<typeof setInterval> | undefined
 let directoryTimer: ReturnType<typeof setTimeout> | undefined
 let directoryVersion = 0
 let mounted = false, polling = false, referenceVersion = '', directoryAttempts = 0
 const directoryChecking = ref(false), directoryError = ref('')
 async function refreshReference() {
-  const [status] = await Promise.all([$fetch<{version: string}>(`${base}/reference-status`), referenceRequest.execute()])
+  const [status] = await Promise.all([$fetch(`${base}/reference-status` as const), referenceRequest.execute()])
   if (!referenceError.value) referenceVersion = status.version
 }
 async function refresh() {
@@ -129,7 +149,7 @@ async function refreshDirectory(force = false) {
 }
 onMounted(() => {
   mounted = true
-  try { dictionaryOpen.value = localStorage.getItem(`inkrail-dictionary-open:${props.slug}`) === 'true' } catch { /* Storage may be disabled. */ }
+  if (dictionaryOpen.value) loadReference()
   void refreshDirectory()
   visualPoller = setInterval(async () => {
     if (!dictionaryOpen.value || document.hidden || polling || referencePending.value) return
@@ -142,11 +162,10 @@ onMounted(() => {
   }, 3000)
 })
 onBeforeUnmount(() => { mounted = false; if (visualPoller) clearInterval(visualPoller); if (searchTimer) clearTimeout(searchTimer); if (directoryTimer) clearTimeout(directoryTimer) })
-watch(dictionaryOpen, (value: boolean) => {
-  if (!import.meta.client) return
-  try { localStorage.setItem(`inkrail-dictionary-open:${props.slug}`, String(value)) } catch { /* Storage may be disabled. */ }
-  if (value) void refreshReference().catch(() => { notice.value = 'Could not load the dictionary. Please retry.' })
-})
+function loadReference() {
+  void refreshReference().catch(() => { notice.value = 'Could not load the dictionary. Please retry.' })
+}
+watch(dictionaryOpen, (value: boolean) => { if (mounted && value) loadReference() })
 
 async function updateDictionary(event: MouseEvent) {
   const launch = prepareFlight('workspace', event)
@@ -176,26 +195,8 @@ async function repairDictionaryAndTranslations(event: MouseEvent) {
   } finally { dictionaryRepairBusy.value = false }
 }
 
-const dictionaryCounts = computed(() => reference.value ? {
-  CHARACTER: reference.value.encyclopediaEntries.filter((entry: any) => entry.type === 'CHARACTER').length,
-  PLACE: reference.value.encyclopediaEntries.filter((entry: any) => entry.type === 'PLACE').length
-} : { CHARACTER: novel.value?.dictionaryCounts?.CHARACTER || 0, PLACE: novel.value?.dictionaryCounts?.PLACE || 0 })
-
-const filteredDictionaryEntries = computed(() => {
-  const query = dictionarySearch.value.trim().toLocaleLowerCase()
-  return (reference.value?.encyclopediaEntries || [])
-    .filter((entry: any) => entry.type === dictionaryType.value)
-    .filter((entry: any) => !query || [entry.originalName, entry.translatedName, entry.description, ...(entry.aliases || [])]
-      .some(value => String(value || '').toLocaleLowerCase().includes(query)))
-    .sort((left: any, right: any) => right.lastPosition - left.lastPosition || left.firstPosition - right.firstPosition)
-})
-const visibleDictionaryEntries = computed(() => dictionaryShowAll.value || dictionarySearch.value ? filteredDictionaryEntries.value : filteredDictionaryEntries.value.slice(0, 10))
-
-function toggleDictionaryEntry(id: string) {
-  expandedDictionaryEntries.value = expandedDictionaryEntries.value.includes(id)
-    ? expandedDictionaryEntries.value.filter((entryId: string) => entryId !== id)
-    : [...expandedDictionaryEntries.value, id]
-}
+const dictionaryTotal = computed(() => reference.value?.encyclopediaEntries?.length ??
+  dictionaryTypes.reduce((n, type) => n + (novel.value?.dictionaryCounts?.[type] || 0), 0))
 
 async function refreshCharacterVisuals() {
   if (!novel.value || visualBusy.value) return
@@ -241,7 +242,20 @@ async function detectSkins(event: MouseEvent, entryId: string) {
 }
 
 function toggleSkinSelection(id: string) {
-  selectedSkinIds.value = selectedSkinIds.value.includes(id) ? selectedSkinIds.value.filter((item: string) => item !== id) : [...selectedSkinIds.value, id]
+  const first=neededFace.value
+  const next=new Set(selectedSkinIds.value)
+  if (next.has(id)) {
+    next.delete(id)
+    if (first?.id===id) next.clear()
+  } else {
+    if (first) next.add(first.id)
+    next.add(id)
+  }
+  selectedSkinIds.value=[...next]
+}
+
+function selectStoryLooks() {
+  selectedSkinIds.value=representativeSkins<SelectableLook>(availableLooks.value,3).map(look=>look.id)
 }
 
 async function generateSkins(event: MouseEvent, scope: 'selected' | 'all' | 'unlocked') {
@@ -330,7 +344,7 @@ async function queueTranslations(event: MouseEvent, chapterIds?: string[], scope
     const result: any = await $fetch('/api/translations/queue', { method: 'POST', body: { novelId: novel.value.id, chapterIds, scope } })
     if (result.queued > 0) launch()
     const boundary = scope === 'recent' ? ` from chapter ${novel.value.readingProgress?.chapter.position} onward` : ''
-    notice.value = result.queued ? `${result.queued} chapter${result.queued === 1 ? '' : 's'}${boundary} queued for Codex CLI.` : `No eligible chapters${boundary} are waiting.`
+    notice.value = result.queued ? `${result.queued} chapter${result.queued === 1 ? '' : 's'}${boundary} queued for translation.` : `No eligible chapters${boundary} are waiting.`
     clearSelection()
     await refresh()
   } catch (cause: any) {
@@ -352,6 +366,12 @@ async function cancelTranslations(chapterIds: string[]) {
   } finally { queuing.value = false }
 }
 
+function toggleSelectionTools() {
+  if (selected.value.length) {
+    clearSelection()
+    selectionOpen.value = false
+  } else selectionOpen.value = !selectionOpen.value
+}
 function clearSelection() {
   selected.value = []
   selectionAnchor.value = ''
@@ -421,10 +441,10 @@ function statusClass(status: string) {
   <PageError v-if="novelError" :error="novelError" @retry="refreshOverview()" />
   <div v-else-if="novel" class="title-index mx-auto max-w-7xl px-3 pt-3 sm:px-5 sm:pt-10 pb-[calc(8rem+env(safe-area-inset-bottom))] md:pt-14">
     <NuxtLink v-if="fromSource" :to="'/sources/' + novel.sourceSite" class="inline-flex min-h-11 items-center gap-1 text-sm text-gold"><ActionIcon name="back" /> Browse source</NuxtLink>
-    <LibraryBreadcrumbs v-else :title="display.titleOriginal" :library="novel.libraryEntries?.[0]?.library" media="NOVEL" />
+    <LibraryBreadcrumbs v-else :title="display.titleOriginal" :library="novel.libraryEntries?.[0]?.library" />
     <DownloadRemovalDialog v-if="removal" :novel-id="novel.id" media="NOVEL" :site="novel.sourceSite" :title="display.titleOriginal"
       :scope="removal" @close="removal = null" @removed="removed" />
-    <TitleOverview class="novel-overview" :class="{ 'translation-pending': translating }" :title="display.titleOriginal" :cover="`/api/novels/${novel.id}/cover`" :description="display.description">
+    <TitleOverview compact-synopsis class="novel-overview" :class="{ 'translation-pending': translating }" :title="display.titleOriginal" :cover="`/api/novels/${novel.id}/cover`" :description="display.description">
       <template #metadata>
         <NovelLanguageSwitch v-if="supported" :language="language" @select="selectLanguage" />
         <p v-if="links.creators.length"><TitleSearchLinks :links="links.creators" /></p>
@@ -461,104 +481,116 @@ function statusClass(status: string) {
     </TitleOverview>
     <TitleNotice v-model="notice" />
 
-    <section class="mt-6 sm:mt-12 overflow-hidden rounded-3xl border border-white/10 bg-white/[.025]">
-      <button type="button" class="flex w-full items-center justify-between gap-5 p-5 text-left sm:p-7" :aria-expanded="dictionaryOpen" @click="dictionaryOpen = !dictionaryOpen">
-        <div><p class="text-xs uppercase tracking-[.2em] text-gold">Spoiler-safe reference</p><h2 class="mt-2 font-serif text-2xl font-semibold sm:text-3xl">Characters & places</h2><p class="mt-2 text-xs text-muted">{{ dictionaryCounts.CHARACTER }} characters · {{ dictionaryCounts.PLACE }} places · through chapter {{ novel.readingProgress?.chapter.position || 0 }}</p></div>
-        <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/10 text-lg text-muted transition" :class="dictionaryOpen ? 'rotate-180' : ''"><ActionIcon name="down" /></span>
+    <div class="chapter-bar" role="group" aria-label="Novel actions">
+      <details ref="sourceMenu" class="chapter-tally" @keydown.esc="($event.currentTarget as HTMLDetailsElement).open = false">
+        <summary :title="directoryError || 'Source status'" :class="{ 'source-warning': directoryError && !directoryChecking }">
+          <span class="tally-label">{{ downloadCount }} downloaded<span v-if="unavailableCount" class="unavailable"><span class="separator"> · </span>{{ unavailableCount }} unavailable</span></span>
+          <ActionIcon :name="directoryChecking ? 'waiting' : directoryError ? 'info' : 'down'" />
+          <span class="sr-only">Source status</span>
+        </summary>
+        <div class="source-note">
+          <p role="status">{{ directoryChecking ? 'Checking the source for new chapters…' : directoryError || 'The local chapter list is up to date.' }}</p>
+          <button class="text-gold" :disabled="directoryChecking" @click="refreshDirectory(true)">{{ directoryError ? 'Retry source check' : 'Check again' }}</button>
+        </div>
+      </details>
+      <DownloadActions data-title-download :download="full ? undefined : downloadCount ? 'Download missing' : 'Download all'"
+        :remove="downloadCount ? 'Delete all downloads' : undefined" :disabled="downloadBusy" :preparing="downloading"
+        :job="working ? (novel.activity.paused ? 'paused' : 'busy') : undefined"
+        @download="downloadChapters" @remove="removal = { label: 'all ' + downloadCount + ' downloaded chapters' }" />
+      <button class="btn btn-quiet sync-button" :disabled="syncing" @click="syncChapters" aria-label="Sync and download new chapters" title="Sync and download new chapters"><ActionIcon name="retry" /> <span>{{ syncing ? 'Syncing…' : 'Sync' }}</span></button>
+      <details v-if="features?.translation" ref="translateMenu" class="group relative" @keydown.esc="($event.currentTarget as HTMLDetailsElement).open = false"><summary class="chapter-translate btn btn-primary flex w-full cursor-pointer list-none items-center justify-center gap-2 px-3 text-sm sm:w-auto" :class="queuing ? 'pointer-events-none opacity-75' : ''"><ActionIcon name="language" /><span>{{ queuing ? 'Queueing…' : 'Translate' }}</span><ActionIcon name="down" class="text-sm transition-transform group-open:rotate-180" /></summary><div class="absolute right-0 z-30 mt-2 w-64 overflow-hidden rounded-xl border border-white/10 bg-[#1d1c27] p-1.5 shadow-2xl"><button class="w-full rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/[.06]" @click="queueTranslations($event, undefined, 'all')"><span class="block font-semibold"><ActionIcon name="language" /> All untranslated</span><span class="mt-0.5 block text-xs text-muted">Every downloaded chapter</span></button><button class="w-full rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/[.06] disabled:cursor-not-allowed disabled:opacity-75" :disabled="!novel.readingProgress" @click="queueTranslations($event, undefined, 'recent')"><span class="block font-semibold"><ActionIcon name="waiting" /> Recent only</span><span class="mt-0.5 block text-xs text-muted">{{ novel.readingProgress ? `Chapter ${novel.readingProgress.chapter.position} onward` : 'Start reading to set the boundary' }}</span></button></div></details>
+    </div>
+
+    <nav class="book-tabs" aria-label="Novel sections">
+      <button type="button" aria-controls="chapters" :aria-pressed="!dictionaryOpen" @click="showDictionary(false)">
+        <ActionIcon name="list" /> Chapters <span>{{ chapterResult?.directoryCount ?? novel.chapterCount }}</span>
       </button>
-      <div v-if="dictionaryOpen" class="border-t border-white/[.08] p-5 sm:p-7">
-        <p v-if="features && !features.translation" class="mb-4 text-sm text-muted">Translation and character generation are disabled. In tray Settings → Edit configuration, set INKRAIL_ENABLE_TRANSLATION=true and apply configuration to enable them.</p>
-        <LoadingSkeleton v-if="!reference && !referenceError" label="Loading characters and places" />
+      <button type="button" aria-label="Story dictionary" aria-controls="dictionary" :aria-pressed="dictionaryOpen" @click="showDictionary(true)">
+        <ActionIcon name="library" /> Dictionary <span>{{ dictionaryTotal }}</span>
+      </button>
+    </nav>
+    <section v-show="dictionaryOpen" id="dictionary" aria-label="Dictionary">
+      <template v-if="dictionaryOpen || reference">
+        <LoadingSkeleton v-if="!reference && !referenceError" label="Loading dictionary" />
         <p v-if="referenceError" role="alert" class="mb-4 text-sm text-[#efa58b]">Could not load reference. <button class="underline" @click="refreshReference()">Retry</button></p>
-        <template v-if="reference">
-        <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <p class="max-w-2xl text-sm leading-6 text-muted">The full downloaded-novel dictionary runs before translation to keep names and character identities consistent. This reference view only shows details through your reading progress.</p>
-          <div class="flex flex-wrap gap-2"><button class="btn btn-quiet py-2" :disabled="dictionaryBusy || !features?.translation" @click="updateDictionary" aria-label="Scan all downloaded chapters"><ActionIcon name="search" /> {{ dictionaryBusy ? 'Queueing…' : 'Scan chapters' }}</button><button class="btn btn-quiet py-2" :disabled="dictionaryRepairBusy || !features?.translation" @click="repairDictionaryAndTranslations" aria-label="Repair names and translations"><ActionIcon name="repair" /> {{ dictionaryRepairBusy ? 'Queueing…' : 'Repair' }}</button></div>
-        </div>
-        <section class="mt-5 rounded-2xl border border-white/[.08] bg-black/10 p-4">
-          <div class="flex items-center justify-between gap-3"><div><h3 class="font-serif text-xl font-semibold">Main character art</h3><p class="mt-1 text-xs text-muted">Candidates and skins unlock only through chapter {{ novel.readingProgress?.chapter.position || 0 }}.</p></div><button class="btn btn-quiet shrink-0 px-3 py-2 text-xs" :disabled="Boolean(visualBusy)" @click="refreshCharacterVisuals"><ActionIcon name="retry" /> {{ visualBusy === 'refresh' ? 'Scoring…' : 'Refresh' }}</button></div>
-          <div v-if="reference?.characterVisuals?.length" class="mt-4 grid max-h-[32rem] gap-3 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-2">
-            <article v-for="profile in reference?.characterVisuals" :key="profile.id" class="flex min-w-0 flex-wrap gap-3 rounded-xl border border-white/[.08] p-3">
-              <div class="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-white/5"><img v-if="profile.skins.find((skin: any) => skin.imageUrl)" :src="profile.skins.find((skin: any) => skin.imageUrl).imageUrl" :alt="profile.name" loading="lazy" decoding="async" class="h-full w-full object-cover" /><span v-else class="grid h-full place-items-center font-serif text-2xl text-muted">{{ profile.name.slice(0, 1) }}</span></div>
-              <div class="min-w-0 flex-1"><div class="flex items-center gap-2"><h4 class="truncate font-semibold">{{ profile.name }}</h4><span class="badge badge-muted text-[9px]">{{ profile.status.replaceAll('_', ' ') }}</span></div><p class="mt-1 text-xs text-muted">{{ profile.originalName }} · {{ profile.mentionedChapterCount }} chapters</p><p v-if="profile.visualIdentity" class="mt-1 line-clamp-2 text-[10px] leading-4 text-muted">Source-grounded identity; unspecified colors remain artistic interpretation.</p>
-                <div class="mt-2 flex flex-wrap gap-3"><button class="text-xs font-semibold text-gold" @click="openSkinTimeline(profile)"><ActionIcon name="grid" /> Skins ({{ profile.skins.filter((skin: any) => skin.status !== 'DISMISSED').length }})</button><button v-if="!profile.skins.length && !['QUEUED','GENERATING'].includes(profile.status)" class="text-xs font-semibold text-muted disabled:opacity-75" :disabled="Boolean(visualBusy) || !features?.translation" @click="generateCharacter($event, profile.entryId)"><ActionIcon name="sparkle" /> Avatar</button><span v-else-if="['QUEUED','GENERATING'].includes(profile.status)" class="text-xs text-gold">{{ profile.status === 'GENERATING' ? 'Generating…' : 'Queued…' }}</span></div>
-              </div>
-              <details v-if="profile.skins.find((skin: any) => skin.fullBodyImageUrl)" class="group basis-full border-t border-white/[.08] pt-2"><summary class="cursor-pointer list-none text-center text-[11px] font-semibold text-muted hover:text-white/70"><span class="group-open:hidden">Preview full body</span><span class="hidden group-open:inline">Hide full body</span></summary><img :src="profile.skins.find((skin: any) => skin.fullBodyImageUrl).fullBodyImageUrl" :alt="`Full-body view of ${profile.name}`" class="mx-auto mt-3 max-h-96 w-auto rounded-xl object-contain" /></details>
-            </article>
+        <DictionaryBrowser v-if="reference" :entries="reference.encyclopediaEntries || []" :through="reference.throughPosition ?? 0" :world="reference.world">
+          <p v-if="features && !features.translation" class="mb-4 text-sm text-muted">Translation and character generation are disabled. In tray Settings → Edit configuration, set INKRAIL_ENABLE_TRANSLATION=true and apply configuration to enable them.</p>
+          <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <p class="max-w-2xl text-sm leading-6 text-muted">The full downloaded-novel dictionary runs before translation to keep names and character identities consistent. This reference view only shows details through your reading progress.</p>
+            <div class="flex flex-wrap gap-2"><button class="btn btn-quiet py-2" :disabled="dictionaryBusy || !features?.translation" @click="updateDictionary" aria-label="Scan all downloaded chapters"><ActionIcon name="search" /> {{ dictionaryBusy ? 'Queueing…' : 'Scan chapters' }}</button><button class="btn btn-quiet py-2" :disabled="dictionaryRepairBusy || !features?.translation" @click="repairDictionaryAndTranslations" aria-label="Repair names and translations"><ActionIcon name="repair" /> {{ dictionaryRepairBusy ? 'Queueing…' : 'Repair' }}</button></div>
           </div>
-          <p v-else class="mt-4 text-xs text-muted">Refresh after the dictionary has identified recurring characters.</p>
-        </section>
-        <div class="mt-5 flex flex-col gap-3 sm:flex-row">
-          <div class="flex shrink-0 rounded-xl border border-white/10 p-1 text-xs"><button v-for="type in ['CHARACTER','PLACE']" :key="type" class="rounded-lg px-3 py-2" :class="dictionaryType === type ? 'bg-white/10 text-white' : 'text-muted'" @click="dictionaryType = type as any; dictionaryShowAll = false">{{ type === 'CHARACTER' ? `Characters (${dictionaryCounts.CHARACTER})` : `Places (${dictionaryCounts.PLACE})` }}</button></div>
-          <input v-model="dictionarySearch" type="search" class="field py-2 text-sm" placeholder="Search names, Chinese aliases, or descriptions…" aria-label="Search dictionary" />
-        </div>
-        <div v-if="visibleDictionaryEntries.length" class="mt-5 space-y-2">
-          <article v-for="entry in visibleDictionaryEntries" :key="entry.id" class="overflow-hidden rounded-2xl border border-white/[.08] bg-black/10">
-            <button type="button" class="flex w-full items-center gap-3 p-4 text-left" :aria-expanded="expandedDictionaryEntries.includes(entry.id)" @click="toggleDictionaryEntry(entry.id)">
-              <div class="min-w-0 flex-1"><div class="flex min-w-0 items-baseline gap-2"><h3 class="truncate font-serif text-lg font-semibold">{{ entry.translatedName || entry.originalName }}</h3><span v-if="entry.nameCollision" class="badge badge-warn shrink-0">same name</span></div><p class="truncate text-xs text-muted">{{ entry.originalName }} · last seen chapter {{ entry.lastPosition }}</p></div><span class="text-muted">{{ expandedDictionaryEntries.includes(entry.id) ? '−' : '+' }}</span>
-            </button>
-            <div v-if="expandedDictionaryEntries.includes(entry.id)" class="border-t border-white/[.08] px-4 pb-4 pt-3"><p class="text-sm leading-6 text-white/60">{{ entry.description }}</p><p v-if="entry.physicalDescription" class="mt-3 text-sm leading-6 text-white/60"><span class="text-white/80">Appearance · </span>{{ entry.physicalDescription }}</p><p v-if="entry.aliases?.filter((alias: string) => ![entry.originalName, entry.translatedName].includes(alias)).length" class="mt-3 text-xs leading-5 text-muted">Aliases · {{ entry.aliases.filter((alias: string) => ![entry.originalName, entry.translatedName].includes(alias)).join(', ') }}</p><p class="mt-3 text-[10px] uppercase tracking-[.12em] text-muted">First seen · chapter {{ entry.firstPosition }}</p></div>
-          </article>
-          <button v-if="!dictionarySearch && filteredDictionaryEntries.length > 10" class="btn btn-quiet mt-3 w-full py-2" @click="dictionaryShowAll = !dictionaryShowAll">{{ dictionaryShowAll ? 'Show recent only' : `Show all ${filteredDictionaryEntries.length}` }}</button>
-        </div>
-        <p v-else class="mt-5 rounded-2xl border border-dashed border-white/10 px-5 py-8 text-center text-sm text-muted">{{ dictionarySearch ? 'No dictionary entries match this search.' : 'No spoiler-safe entries are known at this reading position yet.' }}</p>
-        </template>
-      </div>
+          <section class="mt-5 rounded-2xl border border-white/[.08] bg-black/10 p-4">
+            <div class="flex items-center justify-between gap-3"><div><h3 class="font-serif text-xl font-semibold">Main character art</h3><p class="mt-1 text-xs text-muted">Candidates and skins unlock only through chapter {{ reference.throughPosition }}.</p></div><button class="btn btn-quiet shrink-0 px-3 py-2 text-xs" :disabled="Boolean(visualBusy)" @click="refreshCharacterVisuals"><ActionIcon name="retry" /> {{ visualBusy === 'refresh' ? 'Scoring…' : 'Refresh' }}</button></div>
+            <div v-if="reference?.characterVisuals?.length" class="mt-4 grid max-h-[32rem] gap-3 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-2">
+              <article v-for="profile in reference?.characterVisuals" :key="profile.id" class="flex min-w-0 flex-wrap gap-3 rounded-xl border border-white/[.08] p-3">
+                <div class="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-white/5"><img v-if="profile.skins.find((skin: any) => !skin.locked && skin.imageUrl)" :src="profile.skins.find((skin: any) => !skin.locked && skin.imageUrl).imageUrl" :alt="profile.name" loading="lazy" decoding="async" class="h-full w-full object-cover" /><span v-else class="grid h-full place-items-center font-serif text-2xl text-muted">{{ profile.name.slice(0, 1) }}</span></div>
+                <div class="min-w-0 flex-1"><div class="flex items-center gap-2"><h4 class="truncate font-semibold">{{ profile.name }}</h4><span class="badge badge-muted text-[9px]">{{ profile.status.replaceAll('_', ' ') }}</span></div><p class="mt-1 text-xs text-muted">{{ profile.originalName }} · {{ profile.mentionedChapterCount }} chapters</p><p v-if="profile.visualIdentity" class="mt-1 line-clamp-2 text-[10px] leading-4 text-muted">Source-grounded identity; unspecified colors remain artistic interpretation.</p>
+                  <div class="mt-2 flex flex-wrap gap-3"><button class="text-xs font-semibold text-gold" @click="openSkinTimeline(profile)"><ActionIcon name="grid" /> Skins ({{ profile.skins.filter((skin: any) => skin.locked || skin.status !== 'DISMISSED').length }})<span v-if="profile.lockedSkinCount" class="ml-2 text-muted"><ActionIcon name="lock" /> {{ profile.lockedSkinCount }} locked</span></button><button v-if="!profile.skins.length && !['QUEUED','GENERATING'].includes(profile.status)" class="text-xs font-semibold text-muted disabled:opacity-75" :disabled="Boolean(visualBusy) || !features?.translation" @click="generateCharacter($event, profile.entryId)"><ActionIcon name="sparkle" /> Avatar</button><span v-else-if="['QUEUED','GENERATING'].includes(profile.status)" class="text-xs text-gold">{{ profile.status === 'GENERATING' ? 'Generating…' : 'Queued…' }}</span></div>
+                </div>
+                <details v-if="profile.skins.find((skin: any) => !skin.locked && skin.fullBodyImageUrl)" class="group basis-full border-t border-white/[.08] pt-2"><summary class="cursor-pointer list-none text-center text-[11px] font-semibold text-muted hover:text-white/70"><span class="group-open:hidden">Preview full body</span><span class="hidden group-open:inline">Hide full body</span></summary><img :src="profile.skins.find((skin: any) => !skin.locked && skin.fullBodyImageUrl).fullBodyImageUrl" :alt="`Full-body view of ${profile.name}`" class="mx-auto mt-3 max-h-96 w-auto rounded-xl object-contain" /></details>
+              </article>
+            </div>
+            <p v-else class="mt-4 text-xs text-muted">Refresh after the dictionary has identified recurring characters.</p>
+          </section>
+        </DictionaryBrowser>
+      </template>
     </section>
 
     <Teleport to="body">
       <div v-if="activeSkinProfile" class="title-index fixed inset-0 z-[90] flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-6" @click.self="skinProfileId = ''">
         <section class="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-white/10 bg-[#171620] shadow-2xl sm:rounded-3xl">
           <header class="flex items-start justify-between gap-4 border-b border-white/[.08] p-4 sm:p-6">
-            <div class="min-w-0"><p class="text-[10px] uppercase tracking-[.2em] text-gold">Character skins</p><h2 class="mt-1 truncate font-serif text-2xl font-semibold">{{ activeSkinProfile.name }}</h2><p class="mt-1 text-xs text-muted">Generated skins are enabled automatically. Future details unlock with your reading progress.</p></div>
+            <div class="min-w-0"><p class="text-[10px] uppercase tracking-[.2em] text-gold">Character skins</p><h2 class="mt-1 truncate font-serif text-2xl font-semibold">{{ activeSkinProfile.name }}</h2><p class="mt-1 text-xs text-muted">{{ neededFace ? 'The first look is included to establish the face for later skins.' : 'Skins unlock as you read. Each look uses the original chapter.' }}</p></div>
             <button class="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 text-muted" aria-label="Close skin timeline" @click="skinProfileId = ''"><ActionIcon name="clear" /></button>
           </header>
           <div class="flex flex-wrap gap-2 border-b border-white/[.08] p-3 sm:px-6">
             <button class="btn btn-quiet px-3 py-2 text-xs" :disabled="Boolean(visualBusy) || !features?.translation || ['QUEUED','RUNNING'].includes(activeSkinProfile.skinDetectionStatus)" @click="detectSkins($event, activeSkinProfile.entryId)"><ActionIcon name="search" /> {{ ['QUEUED','RUNNING'].includes(activeSkinProfile.skinDetectionStatus) ? 'Detecting…' : activeSkinProfile.skinDetectedAt ? 'Rescan source' : 'Detect skins' }}</button>
+            <button v-if="availableLooks.length > 3" type="button" class="btn btn-quiet px-3 py-2 text-xs" :disabled="Boolean(visualBusy)" @click="selectStoryLooks">Select 3 across the story</button>
             <button class="btn btn-primary px-3 py-2 text-xs" :disabled="Boolean(visualBusy) || !features?.translation || !selectedSkinIds.length" @click="generateSkins($event, 'selected')"><ActionIcon name="sparkle" /> Generate selected ({{ selectedSkinIds.length }})</button>
-            <button class="btn btn-quiet px-3 py-2 text-xs" :disabled="Boolean(visualBusy) || !features?.translation" @click="generateSkins($event, 'unlocked')"><ActionIcon name="sparkle" /> Generate unlocked</button>
-            <button class="btn btn-quiet px-3 py-2 text-xs" :disabled="Boolean(visualBusy) || !features?.translation" @click="generateSkins($event, 'all')"><ActionIcon name="sparkle" /> Generate all</button>
+            <button class="btn btn-quiet px-3 py-2 text-xs" :disabled="Boolean(visualBusy) || !features?.translation || !availableLooks.length" @click="generateSkins($event, 'unlocked')"><ActionIcon name="sparkle" /> Generate unlocked ({{ availableLooks.length }})</button>
+            <button v-if="!reference?.consistent && !activeSkinProfile.skins.some((skin: any) => skin.locked)" class="btn btn-quiet px-3 py-2 text-xs" :disabled="Boolean(visualBusy) || !features?.translation" @click="generateSkins($event, 'all')"><ActionIcon name="sparkle" /> Generate all</button>
           </div>
           <p v-if="activeSkinProfile.skinDetectionError" class="mx-4 mt-3 rounded-xl bg-red-400/10 p-3 text-xs text-red-200 sm:mx-6">{{ activeSkinProfile.skinDetectionError }}</p>
           <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-6">
-            <article v-for="skin in activeSkinProfile.skins" :key="skin.id" class="relative overflow-hidden rounded-2xl border p-3" :class="skin.locked ? 'border-white/6 bg-white/[.02]' : skin.status === 'DISMISSED' ? 'border-white/5 opacity-75' : 'border-white/10 bg-white/[.025]'">
+            <article v-for="(skin, index) in activeSkinProfile.skins" :key="skin.locked ? 'locked-' + index : skin.id" class="relative overflow-hidden rounded-2xl border p-3" :class="skin.locked ? 'border-white/6 bg-white/[.02]' : skin.status === 'DISMISSED' ? 'border-white/5 opacity-75' : 'border-white/10 bg-white/[.025]'">
               <div v-if="skin.locked" class="flex min-h-24 items-center gap-3">
-                <input v-if="['PROPOSED','FAILED'].includes(skin.status)" type="checkbox" class="h-4 w-4 accent-[#ffab89]" :checked="selectedSkinIds.includes(skin.id)" :aria-label="`Select locked skin at chapter ${skin.introducedAtPosition}`" @change="toggleSkinSelection(skin.id)" />
-                <div class="grid h-20 w-16 shrink-0 place-items-center rounded-xl bg-gradient-to-b from-white/10 to-white/[.025] text-2xl blur-[1px]">🔒</div>
-                <div><h3 class="font-semibold text-white/60">Locked skin</h3><p class="mt-1 text-xs text-muted">Unlocks at chapter {{ skin.introducedAtPosition }}</p><span class="badge badge-muted mt-2 text-[9px]">{{ skin.status.replaceAll('_', ' ') }}</span></div>
+                <div class="grid h-20 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-white/20 bg-white/5 text-2xl text-muted"><ActionIcon name="lock" /></div>
+                <div><h3 class="font-semibold">Locked skin</h3><p class="mt-1 text-xs text-muted">Keep reading to unlock</p></div>
               </div>
               <div v-else class="flex items-start gap-3">
-                <input v-if="['PROPOSED','FAILED'].includes(skin.status)" type="checkbox" class="mt-8 h-4 w-4 accent-[#ffab89]" :checked="selectedSkinIds.includes(skin.id)" :aria-label="`Select ${skin.name}`" @change="toggleSkinSelection(skin.id)" />
+                <AgentSwitch v-if="['PROPOSED','FAILED'].includes(skin.status)" compact class="mt-5 shrink-0" :model-value="selectedSkinIds.includes(skin.id)" :label="`Select ${skin.name}`" :disabled="Boolean(visualBusy)" @update:model-value="toggleSkinSelection(skin.id)" />
                 <div class="h-24 w-20 shrink-0 overflow-hidden rounded-xl bg-white/5"><img v-if="skin.imageUrl" :src="skin.imageUrl" :alt="skin.name" loading="lazy" decoding="async" class="h-full w-full object-cover" /><span v-else class="grid h-full place-items-center text-2xl text-muted">◇</span></div>
                 <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><h3 class="font-semibold">{{ skin.name }}</h3><span class="badge badge-muted text-[9px]">{{ skin.status.replaceAll('_', ' ') }}</span></div><p class="mt-1 text-[10px] uppercase tracking-[.12em] text-muted">Chapter {{ skin.introducedAtPosition }} · {{ skin.changeType?.replaceAll('_', ' ') }}</p><p class="mt-2 text-sm leading-5 text-muted">{{ skin.description || 'No description yet.' }}</p><div class="mt-3 flex flex-wrap gap-3"><button v-if="!['QUEUED','GENERATING','DISMISSED'].includes(skin.status)" class="text-xs text-[#efa58b] hover:text-white" :disabled="Boolean(visualBusy)" @click="setSkinDismissed(skin.id, true)">Remove skin</button><button v-if="skin.status === 'DISMISSED'" class="text-xs text-muted hover:text-white" :disabled="Boolean(visualBusy)" @click="setSkinDismissed(skin.id, false)">Restore</button><a v-if="skin.fullBodyImageUrl" :href="skin.fullBodyImageUrl" target="_blank" class="text-xs text-gold">Full body</a></div></div>
               </div>
             </article>
-            <p v-if="!activeSkinProfile.skins.length" class="rounded-2xl border border-dashed border-white/10 px-5 py-10 text-center text-sm text-muted">No skins yet. Detect visual changes from the downloaded Chinese source.</p>
+            <p v-if="!activeSkinProfile.skins.length" class="rounded-2xl border border-dashed border-white/10 px-5 py-10 text-center text-sm text-muted">No skins yet. Detect visual changes from the original chapters you’ve downloaded.</p>
           </div>
         </section>
       </div>
     </Teleport>
 
-    <section id="chapters" class="mt-7 scroll-mt-24 sm:mt-12">
-      <div class="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div class="flex items-end justify-between gap-2 sm:flex-1">
-          <div><p class="text-xs uppercase tracking-[.2em] text-muted">Directory</p><h2 class="mt-1 font-serif text-2xl font-semibold">{{ chapterResult?.directoryCount ?? novel.chapterCount }} {{ (chapterResult?.directoryCount ?? novel.chapterCount) === 1 ? 'chapter' : 'chapters' }}</h2><p class="mt-2 text-xs text-muted">{{ downloadCount }} downloaded<span v-if="unavailableCount"> · {{ unavailableCount }} unavailable</span></p></div>
-          <DownloadActions data-title-download :download="full ? undefined : downloadCount ? 'Download missing' : 'Download all'"
-            :remove="downloadCount ? 'Delete all downloads' : undefined" :disabled="downloadBusy" :preparing="downloading"
-            :job="working ? (novel.activity.paused ? 'paused' : 'busy') : undefined"
-            @download="downloadChapters" @remove="removal = { label: 'all ' + downloadCount + ' downloaded chapters' }" />
+    <section v-show="!dictionaryOpen" id="chapters" class="scroll-mt-24">
+      <div class="chapter-filters">
+        <div class="chapter-search">
+          <ActionIcon name="search" class="text-base text-muted" />
+          <input v-model="chapterSearch" type="search" class="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted" placeholder="Search chapters…" aria-label="Search chapters" />
+          <span v-if="chapterSearch" class="shrink-0 text-[10px] text-muted">{{ chapterResult?.total ?? 0 }} found</span>
+          <button v-if="chapterSearch" class="shrink-0 px-1 text-xs text-muted hover:text-white" aria-label="Clear chapter search" @click="chapterSearch = ''"><ActionIcon name="clear" /></button>
         </div>
-        <div class="flex w-full flex-col gap-3 sm:w-auto sm:items-end"><div class="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-end"><button class="btn btn-quiet w-full px-3 text-sm sm:w-auto" :disabled="syncing" @click="syncChapters" aria-label="Sync and download new chapters" title="Sync and download new chapters"><ActionIcon name="retry" /> {{ syncing ? 'Syncing…' : 'Sync' }}</button><details v-if="features?.translation" ref="translateMenu" class="group relative"><summary class="chapter-translate btn btn-primary flex w-full cursor-pointer list-none items-center justify-center gap-2 px-3 text-sm sm:w-auto" :class="queuing ? 'pointer-events-none opacity-75' : ''"><ActionIcon name="language" /><span>{{ queuing ? 'Queueing…' : 'Translate' }}</span><ActionIcon name="down" class="text-sm transition-transform group-open:rotate-180" /></summary><div class="absolute right-0 z-30 mt-2 w-64 overflow-hidden rounded-xl border border-white/10 bg-[#1d1c27] p-1.5 shadow-2xl"><button class="w-full rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/[.06]" @click="queueTranslations($event, undefined, 'all')"><span class="block font-semibold"><ActionIcon name="language" /> All untranslated</span><span class="mt-0.5 block text-xs text-muted">Every downloaded chapter</span></button><button class="w-full rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/[.06] disabled:cursor-not-allowed disabled:opacity-75" :disabled="!novel.readingProgress" @click="queueTranslations($event, undefined, 'recent')"><span class="block font-semibold"><ActionIcon name="waiting" /> Recent only</span><span class="mt-0.5 block text-xs text-muted">{{ novel.readingProgress ? `Chapter ${novel.readingProgress.chapter.position} onward` : 'Start reading to set the boundary' }}</span></button></div></details>
-        </div><div class="flex self-end rounded-xl border border-white/10 p-1 text-xs">
-          <button v-for="option in ['all','ready','untranslated']" :key="option" class="rounded-lg px-3 py-2 capitalize" :class="filter === option ? 'bg-white/10 text-white' : 'text-muted'" @click="filter = option as any">{{ option }}</button>
-        </div></div>
+        <label class="chapter-filter">
+          <ActionIcon name="filter" />
+          <select v-model="filter" aria-label="Filter chapters">
+            <option value="all">All</option><option value="ready">Ready</option><option value="untranslated">Untranslated</option>
+          </select>
+          <ActionIcon name="down" />
+        </label>
+        <button v-if="features?.translation" type="button" class="chapter-select" title="Select chapters"
+          :aria-pressed="selectionOpen || !!selected.length" :aria-label="selected.length ? 'Clear selection' : 'Select chapters'"
+          @click="toggleSelectionTools">
+          <ActionIcon :name="selected.length ? 'clear' : 'check'" />
+        </button>
       </div>
-      <div class="mb-4 flex items-center gap-2 rounded-xl border border-white/10 bg-white/[.025] px-3 py-2.5 focus-within:border-gold/40">
-        <ActionIcon name="search" class="text-base text-muted" />
-        <input v-model="chapterSearch" type="search" class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted" placeholder="Search chapter number or title…" aria-label="Search chapters" />
-        <span v-if="chapterSearch" class="shrink-0 text-[10px] text-muted">{{ chapterResult?.total ?? 0 }} found</span>
-        <button v-if="chapterSearch" class="shrink-0 px-1 text-xs text-muted hover:text-white" aria-label="Clear chapter search" @click="chapterSearch = ''"><ActionIcon name="clear" /></button>
-      </div>
+      <template v-if="selectionOpen || selected.length">
       <div class="mb-3 rounded-lg border border-white/10 bg-[#171620]/95 p-1.5 shadow-xl backdrop-blur-xl sm:hidden">
         <div class="flex min-w-0 items-center gap-1">
           <span class="min-w-0 flex-1 truncate px-1 text-[10px] text-muted">{{ selected.length ? `${selected.length} selected · ${selectedTranslatable.length} ready` : 'Select chapters' }}</span>
@@ -581,9 +613,8 @@ function statusClass(status: string) {
         <button class="btn btn-primary" :disabled="queuing || !selectedTranslatable.length" @click="queueTranslations($event, selectedTranslatable)"><ActionIcon name="language" /> Translate {{ selectedTranslatable.length || '' }}</button>
         <button class="btn btn-quiet" :disabled="queuing || !selectedCancelable.length" @click="cancelTranslations(selectedCancelable)"><ActionIcon name="clear" /> Cancel {{ selectedCancelable.length || '' }}</button>
       </div>
-      <ChapterPagination v-if="chapterResult" placement="top" :page="chapterResult?.page || 1" :page-count="chapterResult?.pageCount || 1" :total="chapterResult?.total || 0" :pending="chapterPending || !chapterResult" @change="changeChapterPage" />
-      <p v-if="directoryChecking" role="status" class="mb-3 text-xs text-muted">Checking the source for new chapters…</p>
-      <p v-if="directoryError" class="mb-3 text-xs text-muted">{{ directoryError }} <button class="text-gold underline" @click="refreshDirectory(true)">Retry source check</button></p>
+      </template>
+      <ChapterPagination v-if="chapterResult && chapterResult.pageCount > 1" compact placement="top" :page="chapterResult?.page || 1" :page-count="chapterResult?.pageCount || 1" :total="chapterResult?.total || 0" :pending="chapterPending || !chapterResult" @change="changeChapterPage" />
       <p v-if="chapterError" role="alert" class="mb-3 text-sm text-[#efa58b]">Could not load chapters. <button class="underline" @click="refreshChapters()">Retry</button></p>
       <LoadingSkeleton v-if="!chapterError && (!chapterResult || (changingDirectory && chapterPending))" variant="chapters" :count="5" label="Loading chapters" />
       <p v-else-if="!chapters.length && !chapterError" class="py-10 text-center text-muted">{{ chapterSearch || filter !== 'all' ? 'No matching chapters.' : 'No chapters indexed yet.' }}</p>
@@ -608,15 +639,80 @@ function statusClass(status: string) {
           </div>
         </div>
       </div>
-      <ChapterPagination v-if="chapterResult" placement="bottom" :page="chapterResult?.page || 1" :page-count="chapterResult?.pageCount || 1" :total="chapterResult?.total || 0" :pending="chapterPending || !chapterResult" @change="changeChapterPage" />
+      <ChapterPagination v-if="chapterResult && chapterResult.pageCount > 1" placement="bottom" :page="chapterResult?.page || 1" :page-count="chapterResult?.pageCount || 1" :total="chapterResult?.total || 0" :pending="chapterPending || !chapterResult" @change="changeChapterPage" />
     </section>
   </div>
   <div v-else class="title-index mx-auto max-w-7xl px-3 pt-3 sm:px-5 sm:pt-10 md:pt-14">
     <LoadingSkeleton variant="line" class="mb-6" label="Opening novel" />
     <LoadingSkeleton variant="title" title-kind="novel" label="Loading novel" />
-    <LoadingSkeleton variant="cards" :count="1" class="mt-6 block-reference" label="Loading reference" />
-    <LoadingSkeleton variant="line" class="mt-7 sm:mt-12" label="Loading directory" />
-    <LoadingSkeleton variant="strip" class="mt-4" label="Loading chapter controls" />
+    <LoadingSkeleton variant="strip" class="mt-4 h-11" label="Loading novel actions" />
+    <LoadingSkeleton variant="strip" class="mt-1 h-12" label="Loading novel sections" />
+    <LoadingSkeleton variant="line" class="mt-3 h-11" label="Loading chapter search" />
     <LoadingSkeleton variant="chapters" class="mt-4" label="Loading chapters" />
   </div>
 </template>
+
+<style scoped>
+.chapter-bar,.chapter-filters,.chapter-search,.chapter-filter,.chapter-select { display:flex; align-items:center; gap:.5rem; min-width:0; }
+.chapter-bar { margin-top:1rem; gap:.4rem; }
+.chapter-tally { position:relative; flex:1; min-width:0; font-size:.82rem; line-height:1.45; color:var(--muted); }
+.chapter-bar .chapter-tally summary { display:flex; gap:.35rem; align-items:center; min-height:44px; padding-block:0; list-style:none; cursor:pointer; width:fit-content; max-width:100%; }
+.chapter-tally .tally-label { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+/* Keep both 44px slots stable while the directory check discovers missing chapters. */
+.chapter-bar :deep(.download-actions) { min-width:88px; flex-direction:row-reverse; }
+.chapter-tally summary::-webkit-details-marker { display:none; }
+.chapter-tally summary svg { flex:none; width:15px; height:15px; }
+.chapter-tally summary.source-warning svg { color:var(--accent); }
+.chapter-tally .source-note { position:absolute; top:100%; left:0; z-index:31; width:min(17rem,85vw); border:1px solid #ffffff26; border-radius:12px; background:var(--panel); box-shadow:0 10px 26px #0006; padding:.85rem .85rem 0; }
+.chapter-tally .source-note button { min-height:44px; }
+.chapter-bar .btn { min-height:44px; padding-inline:.75rem; font-size:.84rem; }
+.chapter-filters { margin-bottom:.8rem; }
+.chapter-search,.chapter-filter,.chapter-select { background:#ffffff06; border:1px solid #ffffff1f; border-radius:12px; height:44px; padding-inline:.75rem; }
+.chapter-search { flex:1; }
+.chapter-search:focus-within,.chapter-filter:focus-within { border-color:var(--accent); }
+.chapter-filter { position:relative; padding:0; }
+.chapter-filter svg { position:absolute; pointer-events:none; color:var(--muted); }
+.chapter-filter svg:first-child { left:.65rem; }
+.chapter-filter svg:last-child { right:.65rem; }
+.chapter-filter select { appearance:none; cursor:pointer; padding:0 2rem; min-height:100%; color:inherit; background:transparent; font-size:.9rem; }
+.chapter-filter option { background:var(--panel); color:white; }
+.chapter-select { justify-content:center; flex:0 0 44px; padding:0; }
+.chapter-select[aria-pressed=true] { background:#ffae8e20; color:var(--accent); }
+@media(max-width:640px) {
+  .chapter-bar { gap:.25rem; }
+  .chapter-tally { font-size:.75rem; }
+  .chapter-tally .unavailable { display:block; overflow:hidden; text-overflow:ellipsis; }
+  .chapter-tally .separator { display:none; }
+  .chapter-bar .sync-button { padding:0; width:44px; flex:none; }
+  .chapter-bar .sync-button span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .chapter-filter svg:first-child { display:none; }
+  .chapter-filter select { padding:0 1.6rem 0 .6rem; font-size:.83rem; }
+  .chapter-filter svg:last-child { right:.4rem; }
+  .chapter-search { padding-inline:.55rem; }
+  .chapter-filters { gap:.375rem; }
+}
+@media(max-width:430px) {
+  .chapter-bar .chapter-translate svg:first-child { display:none; }
+}
+@media(max-width:380px) {
+  .chapter-bar { flex-wrap:wrap; }
+  .chapter-tally { flex-basis:100%; }
+  .chapter-tally .unavailable,.chapter-tally .separator { display:inline; }
+  .chapter-bar .sync-button { flex:1; }
+  .chapter-bar .sync-button span { position:static; width:auto; height:auto; clip-path:none; }
+  .chapter-search>svg { display:none; }
+}
+
+.book-tabs { display:flex; margin:.375rem 0 1rem; gap:1.5rem; border-bottom:1px solid #ffffff1c; }
+.book-tabs button { display:flex; gap:.5rem; align-items:center; justify-content:center; color:var(--muted); font-size:.94rem; font-weight:600; padding:0 .5rem; height:48px; margin-bottom:-1px; border-bottom:2px solid transparent; }
+.book-tabs button[aria-pressed=true] { color:var(--accent); border-color:currentColor; }
+.book-tabs span { font-size:.76rem; font-weight:500; font-variant-numeric:tabular-nums; background:#ffffff0c; padding:.05rem .45rem; border-radius:20px; }
+.book-tabs button[aria-pressed=true] span { background:#ffad8919; }
+@media(max-width:700px) {
+  .book-tabs { gap:.5rem; margin:.25rem 0 .875rem; }
+  .book-tabs button { flex:1; gap:.375rem; padding:0; font-size:.875rem; }
+}
+@media(max-width:370px) {
+  .book-tabs svg { display:none; }
+}
+</style>

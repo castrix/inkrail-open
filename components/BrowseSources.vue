@@ -57,7 +57,7 @@ onBeforeUnmount(() => { observer?.disconnect(); queued.clear() })
       <h2 class="browse-heading">{{ group.name }} <span v-if="group.rows.length > 1" class="browse-count">{{ group.rows.length }}</span></h2>
       <div class="browse-rows">
         <div v-for="item in group.rows" :key="itemKey(item)" class="browse-row">
-          <NuxtLink v-warm="item" class="browse-main" :to="'/sources/' + item.id" @pointerdown="prepareCatalog(item)?.catch(() => {})">
+          <NuxtLink v-warm="item" class="browse-main" :to="'/sources/' + item.id + (item.mediaType === 'REELS' ? '/explore' : '')" @pointerdown="prepareCatalog(item)?.catch(() => {})">
             <BrowseSymbol :item="item" /><BrowseLabel :item="item" />
           </NuxtLink>
           <button class="row-tool" :class="{ pinned: pinned.includes(item.id) }" :aria-pressed="pinned.includes(item.id)"

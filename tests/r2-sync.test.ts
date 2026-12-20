@@ -10,6 +10,8 @@ import { r2Mime, r2ObjectKey, runR2Sync } from '../server/services/r2-sync'
 import { r2Status, setR2Sync } from '../server/services/r2-state'
 import { storedR2Url } from '../server/services/cloud-delivery'
 import { baiduSettings } from '../server/services/baidu-sync'
+import { setArchiveBackupExcluded } from '../server/services/archive-backup-policy'
+import { downloadEntries } from '../server/services/download-inventory'
 import { deliverySuffix, r2Delivery } from '../shared/utils/delivery'
 import { baiduDelivery } from '../shared/utils/baidu-stream'
 
@@ -100,6 +102,26 @@ it('syncs downloads only after opt-in, skips temporary and incomplete items and 
   await setR2Sync({ syncNow: true }, client)
   expect(await runR2Sync(client)).toMatchObject({ ready: 4, sent: 0 })
   expect(client.put).toHaveBeenCalledTimes(4)
+})
+
+it('keeps excluded videos and packed archives locally visible without uploading them', async () => {
+  const client = api()
+  const video = 'archives/' + 'c'.repeat(25) + '.mp4'
+  const packed = 'archives/' + 'd'.repeat(25) + '.archive'
+  const unaffected = 'archives/other.archive'
+  for (const name of [video, packed, unaffected]) await file(name)
+  setArchiveBackupExcluded(video, true)
+  setArchiveBackupExcluded(packed, true)
+  await setR2Sync({ enabled: true }, client)
+  await runR2Sync(client)
+  expect(client.put.mock.calls.map(([key]) => key)).toEqual([r2ObjectKey(unaffected)])
+  expect((await downloadEntries(root, 'archives')).map(entry => 'archives/' + entry.name).sort())
+    .toEqual([video, packed, unaffected].sort())
+  expect(await storedR2Url(join(root, video), {}, client)).toBeNull()
+  setArchiveBackupExcluded(video, false)
+  await setR2Sync({ syncNow: true }, client)
+  await runR2Sync(client)
+  expect(client.put.mock.calls.map(([key]) => key)).toEqual([r2ObjectKey(unaffected), r2ObjectKey(video)])
 })
 
 it('handles a changed download, a touch, a pause and an upload race without signing stale data', async () => {

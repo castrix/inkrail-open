@@ -65,7 +65,7 @@ async function save() {
   saving.value = true
   notice.value = ''
   try {
-    const next = await $fetch<WorkerSnapshot>('/api/jobs/workers', {
+    const next: WorkerSnapshot = await $fetch('/api/jobs/workers', {
       method: 'PATCH', body: { desired: draft.value, previous: previous.value, dynamic: dynamic.value, previousDynamic: previousDynamic.value }
     })
     data.value = next
@@ -110,7 +110,8 @@ const state = computed(() => {
       <section v-for="group in groups" :key="group.label" class="worker-group" :class="{ agents: group.agents }" :aria-label="group.label">
         <div class="group-heading">
           <h3>{{ group.label }}</h3>
-          <span v-if="!group.agents && dynamic.length">Dynamic · {{ autoLimit }} shared ({{ dynamicPercent }}%)</span>
+          <NuxtLink v-if="group.agents" class="agent-link" to="/ai-agents" aria-label="AI agent settings">Providers <ActionIcon name="next" /></NuxtLink>
+          <span v-else-if="dynamic.length">Dynamic · {{ autoLimit }} shared ({{ dynamicPercent }}%)</span>
           <span v-else>Manual</span>
         </div>
         <div class="worker-ranges">
@@ -172,6 +173,8 @@ const state = computed(() => {
 .group-heading { display:flex; align-items:center; justify-content:space-between; min-height:24px; gap:6px; margin-bottom:2px; }
 .group-heading h3 { color:var(--group); font-size:.75rem; font-weight:650; }
 .group-heading span { color:var(--muted); font-size:.7rem; }
+.agent-link { display:inline-flex; align-items:center; gap:4px; color:var(--group); min-height:40px; margin-block:-5px; font-size:.8rem; font-weight:600; }
+.agent-link svg { font-size:1.05rem; }
 .worker-ranges { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px 22px; }
 .worker-range, .worker-ranges i { display:grid; container-type:inline-size; height:55px; grid-template-columns:minmax(0,1fr) auto auto; column-gap:6px; grid-template-rows:18px 1fr; align-items:center; }
 .worker-range label { font-size:clamp(.7rem,8cqi,1em); letter-spacing:-.01em; }

@@ -2,6 +2,20 @@ export const sourceJobTypes = ['SCRAPE_CHAPTERS', 'DOWNLOAD_MANGA', 'DOWNLOAD_TO
 export const finishedJobStates = ['COMPLETED', 'CANCELED', 'UNAVAILABLE', 'COMPLETED_WITH_SKIPS']
 export const unfinishedChapterStates = ['PENDING','FAILED','DOWNLOADING']
 
+export function skinScanPayload(profileId:string, generateInitial=false) {
+  return generateInitial ? JSON.stringify({initialFor:profileId}) : profileId
+}
+
+export function skinScanProfile(payload:string) {
+  if (payload.startsWith('{')) {
+    try {
+      const id=JSON.parse(payload).initialFor
+      if (typeof id==='string' && id) return id
+    } catch { /* Let normal profile lookup reject invalid input. */ }
+  }
+  return payload
+}
+
 export function payloadChapterIds(payload: string | null): string[] | null {
   if (!payload) return null
   try {

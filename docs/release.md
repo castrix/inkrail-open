@@ -16,13 +16,17 @@ npm run test:libraries
 npm run test:downloads
 npm run test:epub
 npm run test:workers
-npm run test:workspace
+npm run test:cloud
+npm run test:forum
 npm run build
+npm run test:workspace
+npm run test:https
+npm run test:verification
 npm run test:ui:local
 npm run check:public
 ```
 
-The browser suite uses a temporary server and sample data. Browser storage and HTTPS offline reading need a separate device check. For new screenshots, run `npm run docs:capture`, review the files in `public/docs-media/`, update the relevant guides and rebuild. The desktop and mobile guides read the same Markdown files as GitHub.
+The workspace, HTTPS, verification and browser checks need the production build. They use temporary servers and sample data. Browser storage and HTTPS offline reading need a separate device check. For new screenshots, run `npm run docs:capture`, review the files in `public/docs-media/`, update the relevant guides and rebuild. The desktop and mobile guides read the same Markdown files as GitHub.
 
 ## Package locally
 

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { dataRoot } from './storage'
+import { archiveBackupPaths } from './archive-backup-policy'
 import {
   type BackupCatalog, type BackupFile, type CloudProvider, BackupError, indexFile, localMedia,
   portableMedia, publicUrl, validateCatalog
@@ -34,7 +35,7 @@ export function libraryRevision() {
       const column = table === 'LibraryNovel' ? 'addedAt' : 'updatedAt'
       const r = db.prepare('SELECT count(*) n, max(' + column + ') stamp FROM ' + table).get()!
       return String(r.n) + ':' + String(r.stamp || 0)
-    }).join('|')
+    }).join('|') + '|' + createHash('sha256').update(JSON.stringify([...archiveBackupPaths()])).digest('hex')
   } finally { db.close() }
 }
 

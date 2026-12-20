@@ -98,6 +98,7 @@ function selectJobCategory(category: QueueTab) {
 }
 
 function jobPath(novel: NonNullable<QueueJob['novel']>) {
+  if (novel.mediaType === 'REELS') return '/reels/' + novel.slug
   return novel.mediaType === 'MANGA' ? `/manga/${novel.slug}` : `/novels/${novel.slug}`
 }
 
@@ -105,14 +106,15 @@ function jobSubtitle(job: QueueJob) {
   if (job.chapter) return `${job.type === 'EXTRACT_ENTITIES' ? 'Dictionary · ' : job.type === 'REPAIR_TRANSLATION' ? 'Name repair · ' : ''}Chapter ${job.chapter.position} · ${job.chapter.titleTranslated || job.chapter.titleOriginal}`
   if (job.type === 'TRANSLATE_METADATA') return 'Translating title and details into Indonesian'
   if (job.type === 'RECONCILE_DICTIONARY') return 'Canonicalizing names and translating dictionary descriptions'
+  if (job.novel?.mediaType === 'REELS') return 'Clip download'
   if (job.type === 'DOWNLOAD_MANGA' && torrentFallbackReason(job.payload)) return 'Direct images · Torrent unavailable'
   if (job.type === 'DOWNLOAD_MANGA') return 'Manga page download'
   if (job.type === 'DOWNLOAD_TORRENT') return 'Torrent manga download'
   if (job.type === 'DOWNLOAD_ARCHIVE') return 'Archive download (progress in KB)'
   if (job.type === 'SCRAPE_CHAPTERS') return 'Novel chapter download'
-  if (job.type === 'GENERATE_CHARACTER_IMAGE') return 'Codex image generation'
-  if (job.type === 'DETECT_CHARACTER_SKINS') return 'Codex skin detection'
-  return 'Codex translation'
+  if (job.type === 'GENERATE_CHARACTER_IMAGE') return 'Character image generation'
+  if (job.type === 'DETECT_CHARACTER_SKINS') return 'Character skin detection'
+  return 'Chapter translation'
 }
 
 function jobDate(value: string) {
@@ -237,7 +239,7 @@ function badge(status: string) {
       </nav>
     </header>
     <div v-if="blockedJobs.length" class="access-note">
-      <div><strong>Downloads waiting for access</strong><p>Already verified on the host PC? Resume the waiting jobs. The browser window can stay closed.</p></div>
+      <div><strong>Downloads waiting for access</strong><p>Finish verification in Browser sessions, then resume the waiting jobs. The browser window can stay closed.</p></div>
       <NuxtLink :to="sessionLink"><ActionIcon name="browser" /> Browser sessions</NuxtLink>
     </div>
 

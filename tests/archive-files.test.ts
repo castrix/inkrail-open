@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { archiveCommand, archiveImagePath, listArchiveImages, parseArchiveListing, readStoredImage } from '../server/services/archive-files'
-import { canonicalArchiveUrl, clipDropPlatform, publicAddress } from '../server/services/archive-download'
+import { canonicalArchiveUrl, socialArchivePlatform, publicAddress } from '../server/services/archive-download'
 import { dataRoot } from '../server/services/storage'
 
 describe('archive input and safety', () => {
@@ -13,7 +13,7 @@ describe('archive input and safety', () => {
     expect(canonicalArchiveUrl('https://www.filester.gg/d/7DUjE7c/?utm=x')).toBe('https://filester.gg/d/7DUjE7c')
     expect(canonicalArchiveUrl('https://www.instagram.com/p/DfUJnWqn15e/?mdxt=tracking#comments')).toBe('https://instagram.com/p/DfUJnWqn15e/')
     expect(canonicalArchiveUrl('https://x.com/example/status/123456789?ref_src=test')).toBe('https://x.com/example/status/123456789')
-    expect(clipDropPlatform(new URL('https://fb.watch/abc123/'))).toBe('facebook')
+    expect(socialArchivePlatform(new URL('https://fb.watch/abc123/'))).toBe('facebook')
     expect(() => canonicalArchiveUrl('https://filester.gg/f/user')).toThrow()
     expect(() => canonicalArchiveUrl('https://instagram.com/example')).toThrow()
     expect(() => canonicalArchiveUrl('https://filester.me/f/user')).toThrow()

@@ -30,6 +30,8 @@ For private access through Tailscale, you can bind to a single host tailnet IPv4
 3. Run `InkrailOpen.exe --setup` to prepare updated dependencies. If setup reports unknown tables, stop and keep the original database untouched. Use a dedicated application database.
 4. Confirm that your libraries, sources and reading progress are present before retiring the previous installation.
 
+If you back up to R2, review the [three-day deletion window](hosting.md#cloud-bin) before removing any downloads in v2. For social post imports, configure the optional [local download tools](archives.md#session-cookies) on the host.
+
 ## Source checkouts
 
 Run **Launch.cmd** once to compile the launcher. Alternatively, run `powershell -File scripts/launcher/build.ps1` from the checkout. Run `npm run build` after code changes. The launcher reuses an existing production build.

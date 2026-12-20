@@ -2,13 +2,22 @@
 
 A self-hosted library for novels and manga. Organize books on your PC, browse sources from a phone and read in the browser. The host handles downloads, scheduled updates and optional translation.
 
-[Download v1.0.0 for Windows x64](https://github.com/castrix/inkrail-open/releases/download/v1.0.0/InkrailOpen-v1.0.0-windows-x64.zip) · [Release notes](docs/releases/v1.0.0.md)
+[Download v2.0.0 for Windows x64](https://github.com/castrix/inkrail-open/releases/download/v2.0.0/InkrailOpen-v2.0.0-windows-x64.zip) · [Release notes](docs/releases/v2.0.0.md)
 
 [Get started](docs/README.md) · [Windows setup](docs/launcher.md) · [Source catalog](https://github.com/castrix/inkrail-sources) · [Release guide](docs/release.md)
 
 <img src="public/docs-media/shelves.webp" width="245" alt="Inkrail library grid"> <img src="public/docs-media/manga.webp" width="245" alt="Manga chapter list with instant and scheduled sync"> <img src="public/docs-media/reader.webp" width="245" alt="Novel reader">
 
 The screenshots use fictional books and original demo artwork. A new installation starts with an empty library and no installed sources.
+
+## New in v2.0.0
+
+- Search a [novel’s dictionary](docs/character-art.md) for aliases, portraits and references up to the last chapter you finished.
+- Choose translation languages and set the order of [AI providers](docs/workspace.md#ai-agent-settings) for text and character illustrations.
+- Open [HTTPS by IP](docs/hosting.md#https-by-ip) on your tailnet and [verify a source](docs/hosting.md#browser-sessions) from a phone.
+- Browse [Reels](docs/browse.md#explore-reels) and save forum media with compatible extensions. [Archive Collection](docs/archives.md) now imports supported social posts directly.
+
+**Upgrading from v1?** Follow the [upgrade steps](docs/launcher.md#update-an-installation) before opening your library. Deleting downloads in Inkrail now schedules matching R2 copies for deletion after three days. Open [Cloud Bin](docs/hosting.md#cloud-bin) to keep a copy before its deadline.
 
 ## Back up your library
 
@@ -38,7 +47,7 @@ Open **Help & docs** from the sign-in screen, **More** or **Settings**. The same
 - [Reading](docs/reading.md) covers saved downloads, manga **Sync now**, translations and EPUB exports.
 - [Workspace](docs/workspace.md) explains worker allocation, time estimates, job logs, cancellation and daily schedules.
 - [Settings](docs/hosting.md) covers browser sessions, Apps, translation and optional storage services.
-- [Archives](docs/archives.md) covers ZIP and CBZ previews, downloads and playback.
+- [Archives](docs/archives.md) covers social posts, ZIP and CBZ previews, downloads and playback.
 
 <img src="public/docs-media/browse.webp" width="245" alt="Browse installed sources"> <img src="public/docs-media/extensions.webp" width="245" alt="Install and configure extensions"> <img src="public/docs-media/workers.webp" width="245" alt="Worker allocation on a phone">
 

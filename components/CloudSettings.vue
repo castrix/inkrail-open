@@ -13,6 +13,7 @@ const storage = (n: number) => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e
 const syncLabel = computed(() => {
   const s = r2.value
   if (!s?.configured) return 'Not set up'
+  if (s.running && s.phase === 'deleting') return 'Deleting'
   if (!s.enabled) return s.running ? 'Pausing' : 'Paused'
   if (s.running) return s.phase === 'scanning' ? 'Checking' : 'Syncing'
   if (s.error) return 'Retry pending'
@@ -78,8 +79,9 @@ useVisiblePolling(async () => {
             :disabled="!r2.bucket || busy" @change="change('r2Enabled', $event)" />
         </label>
         <div v-if="r2.bucket && data.setup.r2" class="r2-detail">
+          <R2BucketUsage :key="r2.bucket" :bucket="r2.bucket" />
           <div v-if="r2.total" class="meter">
-            <div><span>{{ storage(r2.readyBytes) }} of {{ storage(r2.totalBytes) }}</span><strong>{{ percent }}%</strong></div>
+            <div><span>Local backup progress · {{ storage(r2.readyBytes) }} of {{ storage(r2.totalBytes) }}</span><strong>{{ percent }}%</strong></div>
             <progress aria-label="R2 backup progress" :max="r2.totalBytes || r2.total" :value="r2.totalBytes ? r2.readyBytes : r2.ready" />
             <div><span>{{ number(r2.ready) }} of {{ number(r2.total) }} files</span>
               <span v-if="r2.failed" class="warn">{{ number(r2.failed) }} to retry</span>
@@ -87,12 +89,11 @@ useVisiblePolling(async () => {
               <ClientOnly v-else-if="r2.finished"><time :datetime="new Date(r2.finished).toISOString()">Last sync {{ new Date(r2.finished).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' }) }}</time></ClientOnly>
             </div>
           </div>
-          <div v-else-if="r2.running" class="scan"><LoadingSkeleton variant="line" label="Checking downloads" /></div>
-          <div class="cloud-note">
+          <div v-else-if="r2.running && r2.phase !== 'deleting'" class="scan"><LoadingSkeleton variant="line" label="Checking downloads" /></div>
+          <div v-if="(r2.running && r2.phase !== 'deleting') || (r2.enabled && !r2.running)" class="cloud-note">
             <span v-if="r2.running" class="transfer"><ActionIcon name="retry" class="turning" />
               {{ !r2.enabled ? 'Finishing current uploads' : r2.phase === 'scanning' ? 'Checking downloads' : number(r2.sent) + ' uploaded this run' }}
             </span>
-            <span v-else>{{ r2.enabled ? 'Every 10 minutes' : 'Uploads paused' }}</span>
             <button v-if="r2.enabled && !r2.running" type="button" class="sync" :disabled="busy || !r2.next" @click="save({ syncNow: true })">
               <ActionIcon name="retry" />
               {{ r2.error ? 'Retry' : r2.next ? 'Sync now' : 'Queued' }}
@@ -123,7 +124,6 @@ useVisiblePolling(async () => {
       </div>
     </div>
     <NuxtLink v-if="data?.setup?.issue" class="warn test-link" to="/cloud-backup">Review backup issue <ActionIcon name="next" /></NuxtLink>
-    <p v-else-if="!data?.mount" class="foot">Backups include your shelves, title details and downloads.</p>
   </section>
 
   <section id="cdn" aria-labelledby="delivery-title" class="cloud-section">

@@ -85,9 +85,9 @@ async function update(item: Schedule, changes?: ScheduleChange) {
   busy.value = item.id
   message.value = editError.value = ''
   try {
-    const path = '/api/schedules/' + encodeURIComponent(item.id)
+    const path = `/api/schedules/${encodeURIComponent(item.id)}` as const
     if (changes) {
-      const result = await $fetch<Pick<Schedule,'enabled' | 'localTime' | 'timezone' | 'nextRunAt' | 'translateAfterDownload'>>(path, { method: 'PATCH', body: changes })
+      const result = await $fetch(path, { method: 'PATCH', body: changes })
       // Keep the row under the user's finger until the next refresh.
       Object.assign(item, {
         enabled: result.enabled, localTime: result.localTime, timezone: result.timezone, nextRunAt: result.nextRunAt,

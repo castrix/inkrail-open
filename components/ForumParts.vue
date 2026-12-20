@@ -68,6 +68,9 @@ pre { padding:.7rem; line-height:1.5; }
 .thread-link { display:inline; text-decoration:underline; text-underline-offset:3px; }
 .thread-link svg,.outside svg { width:.85em; height:.85em; }
 .outside { text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 50%, transparent); text-underline-offset:3px; }
+/* A row already has spacing. Ignore the text line breaks between the
+   original inline download links without collapsing ordinary paragraphs. */
+br:has(+ .share[data-provider]),.share[data-provider] + br,br:has(+ span > .share[data-provider]) { display:none; }
 blockquote,.spoiler { display:block; min-width:0; margin-block:.65rem; background:var(--panel); border:1px solid var(--line); border-radius:.72rem; }
 blockquote { padding:.6rem .8rem; border-left:3px solid var(--accent); color:var(--muted); font-size:.91rem; }
 blockquote blockquote { margin-left:0; border-left-color:var(--muted); }

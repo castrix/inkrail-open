@@ -2,16 +2,41 @@
 
 Open **More → Settings** on a phone. On desktop, use the sidebar. [Display preferences](library.md#find-a-missing-title) are saved in your browser. Download settings, browser profiles and worker limits live on the host.
 
+## HTTPS by IP
+
+Open **More → Settings → HTTPS by IP**. Connect the host PC and the phone to the same Tailscale network. Keep the PC running. The IP address works even without MagicDNS.
+
+1. As the Inkrail owner, choose **Generate CA** once. Inkrail adds a private TCP route for HTTPS on the port immediately after the app port. Existing HTTP and hostname links keep working. If the new port is in use, resolve the conflict on the host.
+2. On the phone, open the same settings page or scan **Other device**. Tap **Download CA**. Check the certificate name and SHA-256 fingerprint against the host PC before trusting it.
+3. On iPhone, use Safari and follow [Apple’s installation guide](https://support.apple.com/en-us/102400). Then enable [full trust](https://support.apple.com/en-us/102390) for this CA. On Android, install it as a CA certificate in system settings. Some native apps have their own trust store.
+4. Choose **Open HTTPS** and bookmark the numeric HTTPS address. Unlock Inkrail there. A new origin has separate browser storage, including offline books and permissions.
+
+The public download is available at `/inkrail-ca.cer` before sign-in. For API clients, download the PEM version on the Computer tab and pass it to your client's CA option. For example, if Inkrail is on port 4010, substitute the host's Tailscale IPv4 in this command.
+
+```sh
+curl --cacert Inkrail-CA.pem https://100.x.y.z:4011/
+```
+
+On Windows, the built-in curl can report that revocation status is unknown for a private CA. If that happens, use the [Schannel best-effort option](https://curl.se/docs/manpage.html#--ssl-revoke-best-effort) for this request. It tolerates a missing or offline revocation list while still checking the certificate and IP address.
+
+```powershell
+curl.exe --ssl-revoke-best-effort --cacert Inkrail-CA.pem https://100.x.y.z:4011/
+```
+
+Inkrail discards the CA signing key after issuing one IP certificate and encrypts the server key in its data folder using the owner session secret. Keep that secret stable. **Reconnect HTTPS** reuses the existing CA. If the IP changes or the certificate expires after 800 days, remove the old CA from each device and use **Replace CA** to set up the new one. Remove trust on devices you stop using.
+
 ## Browser sessions
 
 A source that declares browser support appears here automatically. Its extension settings show the same controls. Each source keeps a separate host profile.
 
 1. On the host PC, sign in using localhost. Install browser support in the tray settings if prompted. From a source checkout, use `npx playwright install chromium`.
-2. Open **Settings → Browser sessions**, choose a source and select **Open browser**. Complete any required verification in that window.
-3. Wait for **Ready** or select **Check status**. Close the window when finished. **On demand** means the saved profile is available for reuse.
+2. Open **Settings → Browser sessions** and choose a source. **Verify here** opens a live view of that source’s tab. Tap the page to click and swipe to scroll. For keyboard entry, choose **Open on PC**. Older extensions offer **Open browser** on the PC.
+3. Wait for **Ready** or select **Check**. **Close browser** closes the PC window and keeps the saved profile. The × only dismisses the view. Use **View here** to reconnect to an open window.
 4. Choose **Resume waiting** to retry that source’s waiting jobs. A site may ask you to verify again later.
 
-Only the signed-in owner on localhost can control windows by default. To allow the signed-in owner to use a phone, change **Remote browser control** on the host. Setting `REMOTE_BROWSER_CONTROL` in the private configuration overrides that preference.
+Only the signed-in owner on localhost can control windows by default. To use a phone, turn on **Remote browser control** on the host, then sign in to that Inkrail server from your phone over a trusted connection. This permission includes viewing and tapping a source’s verification page. Setting `REMOTE_BROWSER_CONTROL` in the private configuration overrides that preference.
+
+The live view pauses when Inkrail goes into the background. It expires after five minutes and ends if the tab leaves the source’s website. Use **Reconnect** to continue on the same site. Browser controls require a running Inkrail host.
 
 ## Apps
 
@@ -52,7 +77,23 @@ Keep the configuration writable only by the host owner. Anyone able to modify it
 
 **Download settings** controls request intervals and storage integrations. A source’s novel workers share its pacing limit. Different sources can run in parallel.
 
-Translation and character tools require a separately installed and authenticated Codex CLI. To enable translation jobs, set `INKRAIL_ENABLE_TRANSLATION=true` and choose the target language and model in `.env`. Restart the host. You can browse, download and read with translation disabled.
+To enable translation and character tools, set `INKRAIL_ENABLE_TRANSLATION=true` and `TRANSLATION_TARGET_LANGUAGE` in `.env`. Restart the host, then open [AI agent settings](workspace.md#ai-agent-settings) to choose providers. A signed-in Codex CLI keeps working with its existing `.env` defaults. You can also use API providers without installing the CLI. Browsing, downloading and reading work with translation disabled.
+
+## Provider sign-in
+
+Open **Settings → AI agent settings** from localhost or from your signed-in Inkrail HTTPS address. Keep the wizard open while you approve any sign-in. CLI sign-ins expire after five minutes. Direct browser sign-ins expire after ten minutes.
+
+Run the server and its workers under the same OS user that is signed into the CLI. Press **Refresh providers** after logging in outside Inkrail. CLI connections save the selected client and model. Credentials stay with the CLI, and disconnecting Inkrail leaves the host session active. Jobs use fresh conversations in a persistent worker process. CLI routes are for text. Use a direct API connection for image models.
+
+- **Codex** uses the account signed into the CLI on the host.
+- **OpenRouter** uses [Ori](https://openrouter.ai/ori/harness/codex) with the existing `ori login` session. When signing in from the wizard, open the approval page on the Inkrail host for the localhost callback. Ori starts a dedicated Codex app-server routed to OpenRouter. Inkrail does not run `ori harness setup`. For direct [browser sign-in](https://openrouter.ai/docs/guides/overview/auth/oauth) on a phone, choose **OpenRouter login**.
+- **Gemini** offers [Antigravity CLI](https://antigravity.google/docs/cli/acp/) for personal accounts. Choose **CLI session**, approve Google and paste the one-time code in the wizard if asked. Existing [Gemini CLI](https://github.com/google-gemini/gemini-cli/discussions/27274) enterprise sessions can also use ACP. Both reuse the host login and need no Inkrail Google OAuth client.
+- **Gemini API** also accepts a Google AI Studio key or [Google OAuth](https://ai.google.dev/gemini-api/docs/oauth). For OAuth, enable the Gemini API in a Google Cloud project, configure consent, and create a web OAuth client. Register the exact URL shown in **Google API**, including the port and `/api/settings/ai-agents`. Use localhost or a domain accepted by Google. Set `INKRAIL_GOOGLE_CLIENT_ID`, `INKRAIL_GOOGLE_CLIENT_SECRET` and `INKRAIL_GOOGLE_PROJECT` in the private `.env` and restart. Sign-in requests offline access and the broad Cloud Platform scope. Use a dedicated project and a limited account.
+- **OpenCode** can use an existing Zen login from `opencode auth login`. **Free access** is a guest route without paid credentials. Free providers may retain prompts. [Console models](https://opencode.ai/docs/console/models/) are also available using an API key.
+
+Install the CLI programs on the service PATH or under `.runtime/ai`. For custom locations set the corresponding absolute path from `.env.example`. Windows uses native executables. For Gemini CLI, the bundled `bundle/gemini.js` from `@google/gemini-cli` is also supported. When Ori requires a newer Codex, point `INKRAIL_ORI_CODEX_PATH` at a compatible executable. Only Ori receives its directory first on PATH.
+
+Inkrail encrypts saved API keys and Google refresh tokens in `settings/ai-agents.sqlite` under `DATA_DIR`. Keep the encryption secret separately. Inkrail uses `INKRAIL_AI_SECRET` if set, otherwise `OWNER_SESSION_SECRET`. Use a stable random secret of at least 32 characters across the server and its workers. Reconnect after changing it. Disconnecting deletes the local connection. To revoke access at the provider, remove the key or grant in its account settings.
 
 Before updating or moving the host, stop the app and back up the complete data directory and private configuration together. Custom storage paths need their own backups.
 
@@ -138,9 +179,20 @@ No library files are used. The first run may prepare a private 16 MiB sample on 
 4. On an empty bucket, select **Start backup** to upload the current collection. This can incur [storage and request charges](https://developers.cloudflare.com/r2/pricing/). The server checks for new or changed files every ten minutes while running. **Sync now** starts an earlier check. Pause to finish active transfers and stop new uploads.
 5. On the original PC, select **Cloudflare R2** in **CDN**, then turn on **Read from the cloud**. The server issues [signed links](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) valid for 30 minutes. Anyone with a link can read that object until expiry. Use HTTPS when possible. Files travel directly from private R2 storage to the browser. This does not enable public edge caching. Missing or changed copies and unsupported archive members use the host.
 
-Inkrail copies the `library`, `archives` and completed `torrents` downloads under `inkrail/`. It checks each upload against its checksum and keeps a receipt locally. The worker skips temporary files and retains cloud copies after local removal. Replacing a file at the same path updates its copy. Keep separate backups of the database and settings for full recovery. Files of 4 GiB or more use [multipart uploads](https://developers.cloudflare.com/r2/objects/upload-objects/) with individually verified 64 MiB parts.
+Inkrail copies the `library`, `archives` and completed `torrents` downloads under `inkrail/`. It checks each upload against its checksum and keeps a receipt locally. The worker skips temporary files and archives marked **Offline only**. Review [Cloud Bin](#cloud-bin) before removing downloads. Replacing a file at the same path updates its copy. Keep separate backups of the database and settings for full recovery. Files of 4 GiB or more use [multipart uploads](https://developers.cloudflare.com/r2/objects/upload-objects/) with individually verified 64 MiB parts.
 
 Run `npm run r2:sync -- --status` to check progress. Use `npm run r2:verify` for a read-only comparison against R2, or `npm run r2:verify -- --full` to hash every local file as well. Extra remote files can be retained copies of removed downloads. Signed access continues during a pause.
+
+### Cloud Bin
+
+When you use **Delete downloads** on the original PC, Inkrail schedules the corresponding R2 files for deletion after three days. Each file has its own deadline. Pausing uploads does not stop this countdown. Removing a bookmark or moving a book between shelves leaves downloads alone.
+
+Open **Library → Switch library → Cloud Bin** to search by title or author and inspect a book or chapter. Only files found in the configured bucket can be opened. For individual files, open **Settings → Cloud backups → Cloudflare R2 → Recently deleted from this PC**.
+
+- **Keep in R2** cancels the scheduled deletion. To get a local copy, download the file again.
+- **Delete now** requests permanent removal from R2 after confirmation.
+
+Keep an independent backup of important files. The Windows Recycle Bin for deleted shelves and the R2 Cloud Bin for downloads serve different purposes.
 
 ### Baidu Netdisk sync
 

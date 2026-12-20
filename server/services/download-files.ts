@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, realpath, rename, unlink } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Prisma } from '@prisma/client'
 import { createError } from 'h3'
 import prisma from '../lib/prisma'
 import { dataRoot } from './storage'
+import { currentMount } from './cloud-setup-state'
+import { r2Client, r2Configured } from './r2-client'
+import { r2ObjectKey } from './r2-key'
+import { enqueueR2Deletes } from './r2-delete-queue'
 
 export const unsafe = () => createError({ statusCode: 409, statusMessage: 'These files are outside the managed download folder. No files were removed.' })
 export function inside(root: string, path: string) {
@@ -35,9 +39,24 @@ export async function removeManagedDownloads(change: (tx: Prisma.TransactionClie
       moved.push({ original: path, temporary })
     }
   }
+  // A cloud-streamed library is not a local backup owner.
+  const configured = r2Configured() && !currentMount()
+  const target = configured ? await r2Client().then(client => client.identity).catch(() => { throw createError({ statusCode: 503, statusMessage: 'Could not verify the R2 backup destination. Nothing was deleted. Try again when R2 is available.' }) }) : null
   let removed: number
+  let cloudQueued = 0
   try {
-    removed = await prisma.$transaction(tx => change(tx, stage), { maxWait: 5000, timeout: 30000 })
+    removed = await prisma.$transaction(async tx => {
+      const count = await change(tx, stage)
+      if (target && count) {
+        const keys = moved.flatMap(({ original }) => {
+          const path = relative(dataRoot(), original).split(sep).join('/')
+          try { r2ObjectKey(path); return [path] } catch { return [] }
+        })
+        await enqueueR2Deletes(tx, target, keys)
+        cloudQueued = keys.length
+      }
+      return count
+    }, { maxWait: 5000, timeout: 30000 })
   } catch (error) {
     let failed = false
     for (const pair of moved.reverse()) await rename(pair.temporary, pair.original).catch(() => { failed = true })
@@ -46,5 +65,5 @@ export async function removeManagedDownloads(change: (tx: Prisma.TransactionClie
   }
   let cleanupFailed = 0
   for (const file of moved) await unlink(file.temporary).catch(() => { cleanupFailed++ })
-  return { removed, cleanupFailed }
+  return { removed, cleanupFailed, ...(cloudQueued ? { cloudQueued } : {}) }
 }

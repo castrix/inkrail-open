@@ -2,10 +2,14 @@ import { invokeSource, sourceList, sourceManifest } from '~/server/services/exte
 import { withNativeTransfer } from '~/server/services/native-transfer'
 import { isBridgeSource } from '~/shared/utils/tachiyomi'
 import { holdSourceDownloads } from '~/server/services/source-access'
+import { currentMediaToken } from '~/server/services/forum-collection'
 
 export default defineEventHandler(async event => {
   const body = await readBody(event)
   try {
+    if (body.method === 'forum-archive-handle') {
+      return { token:currentMediaToken(body.source,body.params?.ref) }
+    }
     if (body.method === 'list') {
       return body.source && !isBridgeSource(body.source) ? [await sourceManifest(body.source)] : await sourceList()
     }

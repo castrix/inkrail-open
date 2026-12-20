@@ -1,7 +1,7 @@
 import { deliveryFor, deliveryUrl, redirectDownload } from '~/server/services/cloud-delivery'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
-import prisma from '~/server/lib/prisma'
+import { skinForReader } from '~/server/services/dictionary/skin-evidence'
 
 const contentTypes: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }
 
@@ -10,9 +10,9 @@ export default defineEventHandler(async (event) => {
   const query = getQuery(event)
   const original = query.original === '1'
   const fullBody = query.view === 'full'
-  const skin = await prisma.characterSkin.findUnique({ where: { id }, select: { introducedAtPosition: true, imagePath: true, optimizedPath: true, fullBodyPath: true, fullBodyOptimizedPath: true, profile: { select: { novel: { select: { readingProgress: { select: { chapter: { select: { position: true } } } } } } } } } })
-  if (!skin?.imagePath) throw createError({ statusCode: 404, statusMessage: 'Image not found' })
-  if (skin.introducedAtPosition > (skin.profile.novel.readingProgress?.chapter.position || 0)) throw createError({ statusCode: 423, statusMessage: `Skin locked until chapter ${skin.introducedAtPosition}` })
+  setHeader(event, 'cache-control', 'private, no-store')
+  const skin = await skinForReader(id)
+  if (!skin.imagePath) throw createError({ statusCode: 404, statusMessage: 'Image not found' })
   const path = fullBody
     ? (original ? skin.fullBodyPath : skin.fullBodyOptimizedPath || skin.fullBodyPath)
     : (original ? skin.imagePath : skin.optimizedPath || skin.imagePath)
@@ -22,7 +22,6 @@ export default defineEventHandler(async (event) => {
   try {
     const image = await readFile(path)
     setHeader(event, 'content-type', contentTypes[extname(path).toLowerCase()] || 'application/octet-stream')
-    setHeader(event, 'cache-control', 'private, max-age=31536000, immutable')
     return image
   } catch {
     throw createError({ statusCode: 404, statusMessage: 'Image file is missing' })

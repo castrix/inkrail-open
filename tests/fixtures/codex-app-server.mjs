@@ -6,6 +6,13 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line)
   const reply = result => send({ id, result })
   if (method === 'initialize') reply({})
+  if (method === 'account/read') reply({ account: { type: 'chatgpt' }, requiresOpenaiAuth: true })
+  if (method === 'model/list') reply({ data: [{ id: 'fixture', displayName: 'Test' }] })
+  if (method === 'account/login/start') {
+    reply({ type: params.type, loginId: 'test-login', verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'TEST-ONLY' })
+    send({ method: 'account/login/completed', params: { loginId: 'test-login', success: true } })
+  }
+  if (method === 'account/login/cancel') reply({ status: 'canceled' })
   if (method === 'thread/start') {
     if (!params.ephemeral || params.config['memories.use_memories'] !== false) throw new Error('Thread is not isolated')
     active = { threadId: `thread-${++threads}`, turnId: `turn-${threads}`, settings: params }

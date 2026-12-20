@@ -14,6 +14,7 @@ test('managed downloads can be cleared and restored without losing the shelf, pr
   writeFileSync(database, '')
   Object.assign(process.env, {
     DATA_DIR: root, DATABASE_URL: 'file:' + database.replaceAll('\\','/'),
+    INKRAIL_R2_PROFILE: '', INKRAIL_R2_ENDPOINT: '', INKRAIL_R2_ACCESS_KEY_ID: '', INKRAIL_R2_SECRET_ACCESS_KEY: '', INKRAIL_R2_BUCKET: '',
     INKRAIL_ENABLE_TRANSLATION: 'false', INKRAIL_DISABLE_BACKGROUND_JOBS: 'true', INKRAIL_WORKER_TOKEN: 'fixture'
   })
   execFileSync(process.execPath, ['node_modules/prisma/build/index.js','db','push','--skip-generate'], { windowsHide:true })

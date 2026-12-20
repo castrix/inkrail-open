@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { forumGuidance, type ForumManifest, type ForumResponse, type ForumRow, type ForumStatus, type ForumTarget } from '~/shared/utils/forum'
-import { pageScroller, pageScrollTop } from '~/shared/utils/page-scroll'
+import { jumpToBottom, pageScroller, pageScrollTop } from '~/shared/utils/page-scroll'
 
 const props = defineProps<{ manifest: ForumManifest }>()
 type Tab = 'watched' | 'search'
 type Problem = Exclude<ForumStatus, 'ok'> | 'owner'
-type View = { rows: ForumRow[]; next?: string; loaded: boolean; busy: boolean; retryMore?: boolean; problem?: Problem; query: string; titlesOnly: boolean }
-const makeView = (): View => ({ rows: [], loaded: false, busy: false, query: '', titlesOnly: true })
+type View = { pages: ForumRow[][]; page: number; next?: string; loaded: boolean; busy: boolean; retryMore?: boolean; problem?: Problem; query: string; titlesOnly: boolean }
+const makeView = (): View => ({ pages: [], page: 0, loaded: false, busy: false, query: '', titlesOnly: true })
 const views = reactive({ watched: makeView(), search: makeView() })
 const tabs: Tab[] = ['watched', 'search']
 const tab = ref<Tab>('watched'), unread = ref(false), query = ref(''), titlesOnly = ref(true)
@@ -20,8 +20,15 @@ function rememberStart() {
 const adult = useAdultVisibility(), mounted = ref(false)
 const allowed = computed(() => props.manifest.contentRating !== 'ADULT' || adult.value)
 const view = computed(() => views[tab.value])
-const unreadCount = computed(() => views.watched.rows.filter(row => row.unread).length)
-const visibleRows = computed(() => tab.value === 'watched' && unread.value ? view.value.rows.filter(row => row.unread) : view.value.rows)
+const pageRows = computed(() => view.value.pages[view.value.page] || [])
+const unreadCount = computed(() => pageRows.value.filter(row => row.unread).length)
+const hasPager = computed(() => view.value.pages.length > 1 || !!view.value.next)
+const hasNext = computed(() => view.value.page + 1 < view.value.pages.length || !!view.value.next)
+const listTop = ref<HTMLElement>()
+const visibleRows = computed(() => tab.value === 'watched' && unread.value ? pageRows.value.filter(row => row.unread) : pageRows.value)
+function jumpToLastThread() {
+  jumpToBottom(listTop.value?.querySelector<HTMLButtonElement>('li:last-child > button.thread'))
+}
 const settings = computed(() => ({ path: '/extension-settings', query: { source: props.manifest.id, from: 'sources' } }))
 const searchInput = ref<HTMLInputElement>()
 const route = useRoute(), router = useRouter()
@@ -31,7 +38,7 @@ const target = computed<ForumTarget | undefined>(() => {
   if (!match || +match[2]! > 100000) return
   return {id:match[1]!,page:match[2] === 'unread' || match[2] === 'latest' ? match[2] : +match[2]!,post:match[3]}
 })
-const currentRow = computed(() => view.value.rows.find(row => row.id === target.value?.id))
+const currentRow = computed(() => pageRows.value.find(row => row.id === target.value?.id))
 const fromThread = computed(() => target.value && String(history.state?.back || '').startsWith(route.path+'#thread-'))
 let savedTop = 0
 let opener: HTMLElement | null = null
@@ -53,13 +60,21 @@ function back() {
 }
 function readThrough(id:string) {
   for (const item of [views.watched, views.search]) {
-    const row = item.rows.find(v => v.id === id)
-    if (row) row.unread = false
+    for (const page of item.pages) {
+      const row = page.find(v => v.id === id)
+      if (row) row.unread = false
+    }
   }
 }
 function expired(problem:Problem) {
   reset()
   views.watched.problem = views.search.problem = problem
+}
+function connected() {
+  // A reader may have verified its session while the list was unmounted.
+  for (const item of [views.watched, views.search]) {
+    if (isAccountProblem(item.problem)) item.problem = undefined
+  }
 }
 watch(target, async (to, previous) => {
   if (!previous || to || !allowed.value || !mounted.value) return
@@ -73,10 +88,10 @@ watch(target, async (to, previous) => {
 })
 const now = ref(Date.now())
 const isAccountProblem = (code?: Problem) => !!code && ['signed_out','invalid_credentials','verification','owner'].includes(code)
-const loadingList = computed(() => !mounted.value || (view.value.busy && !view.value.rows.length))
+const loadingList = computed(() => !mounted.value || (view.value.busy && !pageRows.value.length))
 const loadingMore = ref(false)
 const busy = computed(() => views.watched.busy || views.search.busy)
-const watchIds = computed(() => new Set(views.watched.rows.map(row => row.id)))
+const watchIds = computed(() => new Set(views.watched.pages.flatMap(page => page.map(row => row.id))))
 let controller: AbortController | undefined
 
 function elapsed(seconds: number) {
@@ -101,6 +116,29 @@ function choose(next: Tab, keyboard = false) {
   if (keyboard) document.getElementById('forum-' + next)?.focus()
   else if (next === 'search') void nextTick(() => searchInput.value?.focus({ preventScroll: true }))
 }
+function resumeForum() {
+  // A private search is cleared when the account changes. Do not replay it.
+  if (tab.value === 'search' && !views.search.query) choose('watched')
+  void load(tab.value)
+}
+async function changePage(step: -1 | 1) {
+  const list = view.value
+  const index = list.page + step
+  if (busy.value || index < 0 || (step === 1 && !hasNext.value)) return
+  if (list.pages[index]) {
+    list.page = index
+    if (list.problem !== 'expired') list.problem = undefined
+    await revealPage(list)
+  } else await load(tab.value, true)
+}
+async function revealPage(list: View) {
+  await nextTick()
+  if (list !== view.value || target.value || !mounted.value) return
+  const panel = listTop.value
+  if (panel && panel.getBoundingClientRect().top < 0)
+    panel.scrollIntoView({block:'start', behavior:'instant'})
+  panel?.focus({ preventScroll: true })
+}
 async function load(mode: Tab, append = false, submitted = false) {
   if (busy.value || !allowed.value) return
   const target = views[mode]
@@ -114,6 +152,7 @@ async function load(mode: Tab, append = false, submitted = false) {
   }
   if (mode === 'search' && !target.query) return
   const cursor = append ? target.next : undefined
+  if (append && !cursor) return
   const active = new AbortController()
   controller = active
   target.busy = true
@@ -130,11 +169,15 @@ async function load(mode: Tab, append = false, submitted = false) {
       if (result.status === 'expired') target.next = undefined
       return
     }
-    const rows = new Map((append ? target.rows : []).map(row => [row.id, row]))
-    for (const row of result.rows || []) rows.set(row.id, row)
-    target.rows = Array.from(rows.values())
-    target.next = result.next
+    // Keep each visited page in its own tab. Returning to it needs no
+    // new forum request and retains the user's unread and scroll state.
+    const rows = Array.from(new Map((result.rows || []).map(row => [row.id, row])).values())
+    if (!append) target.pages = [rows]
+    else if (rows.length) target.pages.push(rows)
+    target.page = target.pages.length - 1
+    target.next = rows.length ? result.next : undefined
     target.loaded = true
+    if (append) await revealPage(target)
     now.value = Date.now()
     const other = mode === 'watched' ? views.search : views.watched
     if (isAccountProblem(other.problem)) other.problem = undefined
@@ -150,7 +193,8 @@ async function load(mode: Tab, append = false, submitted = false) {
         unread.value = false
         for (const item of [views.watched, views.search]) {
           item.query = ''
-          item.rows = []
+          item.pages = []
+          item.page = 0
           item.loaded = false
           item.next = undefined
           item.problem = target.problem
@@ -180,9 +224,14 @@ onBeforeUnmount(() => { mounted.value = false; controller?.abort() })
   <div class="forum-view mx-auto max-w-2xl px-3 pt-2 pb-24 sm:px-5">
     <ForumReader v-if="target" :manifest="manifest" :target="target" :initial-title="currentRow?.title"
       :return-label="fromThread ? 'Thread' : tab === 'watched' ? 'Watched' : 'Search'"
-      @back="back" @open="navigate" @read="readThrough" @expired="expired" />
+      @back="back" @open="navigate" @read="readThrough" @expired="expired" @connected="connected" />
     <div v-show="!target">
-    <NuxtLink class="back" to="/sources"><ActionIcon name="back" /> All sources</NuxtLink>
+    <div class="list-nav">
+      <NuxtLink class="back" to="/sources"><ActionIcon name="back" /> All sources</NuxtLink>
+      <button v-if="allowed && visibleRows.length && !target" type="button" class="jump-bottom" :disabled="busy" @click="jumpToLastThread">
+        Jump to bottom <ActionIcon name="last" class="rotate-90" />
+      </button>
+    </div>
     <header>
       <h1 class="font-serif">{{ manifest.name }}</h1>
       <label v-if="allowed" class="start" :title="'Open threads at '+starts[start].toLowerCase()">
@@ -203,7 +252,7 @@ onBeforeUnmount(() => { mounted.value = false; controller?.abort() })
         <ActionIcon :name="key === 'watched' ? 'bookmark' : 'search'" />{{ key === 'watched' ? 'Watched' : 'Search' }}
       </button>
     </div>
-    <section id="thread-panel" role="tabpanel" :aria-labelledby="'forum-' + tab" :aria-busy="view.busy">
+    <section id="thread-panel" ref="listTop" tabindex="-1" role="tabpanel" :aria-labelledby="'forum-' + tab" :aria-busy="view.busy">
       <div v-if="mounted && !allowed" class="notice">
         <ActionIcon name="lock" />
         <h2>This source is hidden</h2>
@@ -218,9 +267,10 @@ onBeforeUnmount(() => { mounted.value = false; controller?.abort() })
           </div>
           <label class="scope"><input v-model="titlesOnly" type="checkbox" /> Titles only</label>
         </form>
-        <div v-else class="summary">
-          <span>{{ views.watched.loaded ? views.watched.rows.length + ' loaded · ' + unreadCount + ' unread' : 'Latest activity' }}</span>
-          <button v-if="view.loaded" :aria-pressed="unread" @click="unread = !unread"><span class="dot" /> Unread only</button>
+        <div v-if="tab === 'watched' || hasPager" class="summary">
+          <ForumListPager v-if="hasPager" compact :page="view.page + 1" :next="hasNext" :busy="busy" :loading="view.busy && loadingMore" @turn="changePage" />
+          <span v-else>{{ view.loaded ? pageRows.length + ' loaded · ' + unreadCount + ' unread' : 'Latest activity' }}</span>
+          <button v-if="tab === 'watched' && view.loaded" class="unread-only" :aria-pressed="unread" @click="unread = !unread"><span class="dot" /> Unread only<span v-if="hasPager" class="unread-count">{{ unreadCount }}</span></button>
         </div>
         <div v-if="loadingList" role="status" class="placeholder">
           <span class="sr-only">Loading threads</span>
@@ -228,25 +278,27 @@ onBeforeUnmount(() => { mounted.value = false; controller?.abort() })
             <i v-if="tab==='watched'" class="thumb" /><span class="thread-copy"><i /><i /><i /></span>
           </div>
         </div>
-        <div v-else-if="view.problem && !view.rows.length" class="notice" role="status">
+        <div v-else-if="view.problem && !pageRows.length" class="notice" role="status">
           <ActionIcon :name="isAccountProblem(view.problem) ? 'lock' : 'info'" />
           <h2>{{ view.problem === 'owner' ? 'Private source' : view.problem === 'signed_out' ? 'Connect ' + manifest.name : view.problem === 'verification' ? 'Verification needed' : 'Couldn’t load threads' }}</h2>
           <p>{{ forumGuidance[view.problem] }}</p>
           <NuxtLink v-if="view.problem === 'owner'" class="btn btn-primary" :to="{ path: '/login', query: { returnTo: route.fullPath } }">Unlock Inkrail</NuxtLink>
+          <ForumSessionAction v-else-if="view.problem === 'verification'" class="mt-4" :source="manifest.id" @ready="resumeForum" />
           <NuxtLink v-else-if="isAccountProblem(view.problem)" class="btn btn-primary" :to="settings"><ActionIcon name="settings" /> Source settings</NuxtLink>
           <button v-else class="btn btn-quiet" :disabled="busy" @click="load(tab)">Retry</button>
+          <ForumSessionAction v-if="view.problem === 'unavailable'" class="mt-2" :source="manifest.id" unavailable @ready="load(tab)" />
         </div>
         <div v-else-if="tab === 'search' && !view.loaded" class="notice">
           <ActionIcon name="search" /><h2>Find a thread</h2>
           <p>Search {{ manifest.name }} by title, or turn off “Titles only” to include posts.</p>
         </div>
         <template v-else>
-          <p v-if="tab === 'search'" class="results-label" role="status">{{ view.rows.length }} {{ view.rows.length === 1 ? 'thread' : 'threads' }} for “{{ view.query }}”</p>
+          <p v-if="tab === 'search'" class="results-label" role="status">{{ pageRows.length }} {{ pageRows.length === 1 ? 'thread' : 'threads' }} for “{{ view.query }}”</p>
           <div v-if="!visibleRows.length" class="notice">
             <ActionIcon :name="tab === 'search' ? 'search' : 'bookmark'" />
             <h2>{{ tab === 'search' ? 'No matches' : unread ? 'No unread threads here' : 'No watched threads yet' }}</h2>
-            <p>{{ tab === 'search' ? 'Try a shorter term or include posts.' : unread ? 'This filter applies to loaded threads.' : 'Watch a thread on ' + manifest.name + ' and refresh this list.' }}</p>
-            <button v-if="tab === 'watched' && unread" class="btn btn-quiet" @click="unread = false">Show all loaded</button>
+            <p>{{ tab === 'search' ? 'Try a shorter term or include posts.' : unread ? 'Try another page or turn off the filter.' : 'Watch a thread on ' + manifest.name + ' and refresh this list.' }}</p>
+            <button v-if="tab === 'watched' && unread" class="btn btn-quiet" @click="unread = false">Show all on this page</button>
           </div>
           <ul v-else>
             <li v-for="row in visibleRows" :key="row.id">
@@ -274,9 +326,7 @@ onBeforeUnmount(() => { mounted.value = false; controller?.abort() })
           <p v-if="view.problem" class="retry" role="alert">{{ forumGuidance[view.problem] }}
             <button class="text-gold" @click="load(tab, view.retryMore)">Retry</button>
           </p>
-          <button v-else-if="view.next" class="btn btn-quiet mt-3 w-full" :disabled="busy" @click="load(tab, true)">
-            <ActionIcon name="down" />{{ loadingMore ? 'Loading…' : 'Load more' }}
-          </button>
+          <ForumListPager v-if="hasPager" :page="view.page + 1" :next="hasNext" :busy="busy" :loading="view.busy && loadingMore" @turn="changePage" />
         </template>
       </template>
     </section>
@@ -286,10 +336,15 @@ onBeforeUnmount(() => { mounted.value = false; controller?.abort() })
 
 <style scoped>
 .forum-view { font-size: .9rem; }
-.forum-view header, .back, .tool, .tabs, .tabs button, .summary, .summary button, .submit, .scope, .row-top, .stats { display: flex; align-items: center; }
+.forum-view header, .back, .tool, .tabs, .tabs button, .summary, .summary .unread-only, .submit, .scope, .row-top, .stats { display: flex; align-items: center; }
 .forum-view header { gap: .4rem; margin-bottom: .7rem; }
-.back { width: fit-content; min-height: 36px; gap: 3px; color: var(--accent); font-size: .84rem; }
-.back svg { width: 16px; }
+.list-nav { display:flex; align-items:center; justify-content:space-between; }
+.back, .jump-bottom { display:flex; align-items:center; min-height:44px; gap:3px; color:var(--accent); font-size:.84rem; }
+.back svg, .jump-bottom svg { width:16px; height:16px; }
+.jump-bottom { padding-inline:.4rem; margin-right:-.4rem; border-radius:.8rem; }
+.jump-bottom:active { background:var(--accent-soft); }
+@media (hover:hover) { .jump-bottom:enabled:hover { background:var(--accent-soft); } }
+.jump-bottom:disabled { opacity:.35; }
 h1 { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-right: auto; font-size: clamp(1.5rem, 6.5vw, 2rem); font-weight: 600; line-height: 1.2; letter-spacing: -.035em; }
 .start { display:flex; position:relative; flex:none; align-items:center; gap:4px; min-height:42px; padding-inline:.55rem; color:var(--accent); font-size:.8rem; font-weight:590; }
 .start svg { width:14px; height:14px; }
@@ -301,10 +356,12 @@ h1 { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; m
 .tabs button { flex: 1; justify-content: center; gap: .45rem; color: var(--muted); font-weight: 580; font-size: .865rem; border-radius: inherit; min-height: 38px; }
 .tabs button[aria-selected=true] { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px #ffab8926; }
 .tabs svg { width: 17px; height: 17px; }
+#thread-panel { scroll-margin-top: 64px; outline: none; }
+.unread-count { min-width:1.4rem; padding:.06rem .35rem; border-radius:1rem; background:var(--accent-soft); color:var(--accent); font-variant-numeric:tabular-nums; }
 .summary { justify-content: space-between; font-size: .77rem; min-height: 48px; color: var(--muted); }
-.summary button { min-height: 42px; gap: .42rem; font-weight: 600; }
-.summary button[aria-pressed=true] { color: var(--accent); }
-.summary button[aria-pressed=false] .dot { background: transparent; border: 1px solid currentColor; }
+.summary .unread-only { min-height: 42px; gap: .42rem; font-weight: 600; }
+.summary .unread-only[aria-pressed=true] { color: var(--accent); }
+.summary .unread-only[aria-pressed=false] .dot { background: transparent; border: 1px solid currentColor; }
 .dot { display: inline-block; height: 7px; width: 7px; flex: none; border-radius: 50%; background: var(--accent); }
 .search-area { margin-top: .8rem; }
 .search-area input[type=search] { padding: .57rem .8rem; font-size: 16px; }

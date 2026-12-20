@@ -69,9 +69,9 @@ function returnToTop(event: MouseEvent, path: string) {
   scroller?.scrollTo({ top: 0, behavior: 'instant' })
 }
 function selected(path: string) {
-  if (path === '/settings' && route.path === '/cloud-backup') return true
+  if (path === '/settings' && ['/cloud-backup', '/ai-agents', '/translation-settings', '/https'].includes(route.path)) return true
   if (path === '/sources' && ['/extensions', '/migrate', '/extension-settings', '/repositories'].includes(route.path)) return true
-  if (path === '/library' && /^\/(novels|manga)\//.test(route.path)) return true
+  if (path === '/library' && /^\/(novels|manga|cloud-bin)(\/|$)/.test(route.path)) return true
   return route.path === path || route.path.startsWith(path + '/')
 }
 watch(() => route.fullPath, () => { menu.value = false })

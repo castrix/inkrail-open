@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { baiduSettings, runBaiduSync } from '../server/services/baidu-sync'
 import { BaiduError } from '../server/services/baidu-transport'
+import { setArchiveBackupExcluded } from '../server/services/archive-backup-policy'
 
 vi.mock('../server/lib/prisma', () => ({ default: { scrapeJob: { findMany: async () => [
   { payload: JSON.stringify({ torrent: { hash: 'hash' } }) }
@@ -43,6 +44,20 @@ it('uploads each download tree only when due and only when content changes', asy
   expect(api.upload.mock.lastCall?.[1]).toBe('/inkrail-open/library/book/page')
   await runBaiduSync(day(3), api)
   expect(api.upload).toHaveBeenCalledTimes(4)
+})
+it('leaves offline-only archives out of the Baidu backup and preserves its receipt', async () => {
+  const api = client()
+  const previous = 'archives/saved.mp4'
+  await file(previous)
+  await runBaiduSync(day(1), api)
+  setArchiveBackupExcluded(previous, true)
+  setArchiveBackupExcluded('archives/mixed.archive', true)
+  await file('archives/mixed.archive')
+  await file('archives/sibling.archive')
+  await runBaiduSync(day(2), api)
+  setArchiveBackupExcluded(previous, false)
+  await runBaiduSync(day(3), api)
+  expect(api.upload.mock.calls.map(call => call[1])).toEqual(['/inkrail-open/'+previous,'/inkrail-open/archives/sibling.archive'])
 })
 it('persists pause, stops between files and retries unconfirmed uploads', async () => {
   const api = client()

@@ -3,7 +3,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import prisma from '../lib/prisma'
 import { dataRoot, writeAtomic, writeNovelMetadata } from './storage'
-import { runCodex, translationConfig } from './translation'
+import { runAgent } from './translation'
 import { metadataJob, metadataKey, metadataSchema, saveTranslation, translationInput } from './novel-metadata'
 
 const fields = ['title', 'author', 'description', 'category', 'wordCountLabel', 'sourceStatus'] as const
@@ -28,18 +28,20 @@ export async function processMetadataJob(id: string) {
     'SOURCE_JSON=' + JSON.stringify(input)
   ].join('\n')
   const workdir = resolve(dataRoot(), 'translation-work', id)
-  const { model, reasoningEffort } = translationConfig()
   try {
     await mkdir(workdir, { recursive: true })
     await writeAtomic(resolve(workdir, 'schema.json'), JSON.stringify(schema))
-    await runCodex(workdir, prompt, model, reasoningEffort, id)
+    await runAgent(workdir, prompt, id, value => {
+      const output = metadataSchema.parse(value)
+      if (fields.some(field => input[field].trim() && !output[field].trim()) || output.tags.length !== input.tags.length) {
+        throw new Error('Incomplete translated metadata')
+      }
+    })
     await checkCancellation(id)
     const result = metadataSchema.parse(JSON.parse(await readFile(resolve(workdir, 'result.json'), 'utf8')))
     for (const field of fields) {
       if (!input[field].trim()) result[field] = ''
-      else if (!result[field].trim()) throw new Error('Missing translated ' + field)
     }
-    if (result.tags.length !== input.tags.length) throw new Error('Incomplete translated tags')
     const current = await prisma.novel.findUniqueOrThrow({ where: { id: novel.id } })
     if (metadataKey(current) !== key) {
       // A sync replaced the source while we were translating. Retry fresh input.

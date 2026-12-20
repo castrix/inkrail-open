@@ -12,6 +12,12 @@ Video previews use the GPL-3.0-or-later ffmpeg-static package and its bundled FF
 
 Inkrail uses [zip.js](https://github.com/gildas-lormeau/zip.js) under the BSD-3-Clause license to index stored archives for direct reading from Baidu.
 
+## Reader and host libraries
+
+- [Shaka Player](https://github.com/shaka-project/shaka-player) handles supported streams in the forum reader. See [Apache 2.0 and bundled notices](docs/licenses/shaka-player.txt).
+- [pinyin-pro](https://github.com/zh-lx/pinyin-pro) supports name lookup in the dictionary. See the [MIT license](docs/licenses/pinyin-pro.txt).
+- [Forge](https://github.com/digitalbazaar/forge) supports the optional HTTPS setup. See the [Forge license](docs/licenses/node-forge.txt).
+
 ## Optional extension adapter
 
 The adapter is built from Inkrail's [Kotlin and Java sources](scripts/tachiyomi/). Setup downloads build tools and libraries separately. The [dependency manifest](scripts/tachiyomi/dependencies.json) records exact versions and SHA-256 digests. Each library retains its upstream license and notices.

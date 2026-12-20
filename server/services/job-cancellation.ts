@@ -3,7 +3,7 @@ import type { Prisma, ScrapeJob } from '@prisma/client'
 import { createError } from 'h3'
 import prisma from '../lib/prisma'
 import { mangaJobScope } from './manga-job-scope'
-import { finishedJobStates, payloadChapterIds, unfinishedChapterStates } from '../../shared/utils/job-payload'
+import { finishedJobStates, payloadChapterIds, unfinishedChapterStates, skinScanProfile, skinScanPayload } from '../../shared/utils/job-payload'
 
 type Row = Pick<ScrapeJob, 'id' | 'type' | 'status' | 'attempts' | 'createdAt' | 'updatedAt' | 'startedAt'>
 type Target = Row & Pick<ScrapeJob, 'novelId' | 'payload'>
@@ -99,21 +99,23 @@ async function releaseRelatedWork(tx: Tx, jobs: Target[]) {
   await releaseDownloads(tx, jobs)
   let paused = 0
   for (const type of ['TRANSLATE_CHAPTER','EXTRACT_ENTITIES','DETECT_CHARACTER_SKINS','GENERATE_CHARACTER_IMAGE']) {
-    const ids = [...new Set(jobs.flatMap(job => job.type === type && job.payload ? [job.payload] : []))]
+    const profileKey=(payload:string)=>type==='DETECT_CHARACTER_SKINS' ? skinScanProfile(payload) : payload
+    const ids = [...new Set(jobs.flatMap(job => job.type === type && job.payload ? [profileKey(job.payload)] : []))]
     for (const batch of chunks(ids)) {
+      const payloads=type==='DETECT_CHARACTER_SKINS' ? batch.flatMap(id=>[id,skinScanPayload(id,true)]) : batch
       const remaining = await tx.scrapeJob.findMany({
-        where:{ type, payload:{in:batch}, status:{notIn:finishedJobStates} }, select:{payload:true}
+        where:{ type, payload:{in:payloads}, status:{notIn:finishedJobStates} }, select:{payload:true}
       })
-      const reserved = new Set(remaining.map(job => job.payload))
+      const reserved = new Set(remaining.map(job => job.payload && profileKey(job.payload)))
       const free = batch.filter(id => !reserved.has(id))
       if (!free.length) continue
       if (type === 'TRANSLATE_CHAPTER') {
         const rows = await tx.translation.findMany({
           where:{chapterId:{in:free}, status:{in:['QUEUED','TRANSLATING','FAILED']}},
-          select:{id:true,outputPath:true,targetLanguage:true,sourceHash:true,
+          select:{id:true,status:true,outputPath:true,targetLanguage:true,sourceHash:true,
             chapter:{select:{sourceHash:true,novel:{select:{targetLanguage:true}}}}}
         })
-        const targets = rows.filter(row => row.targetLanguage === row.chapter.novel.targetLanguage)
+        const targets = rows.filter(row => row.status==='QUEUED' || row.status==='TRANSLATING' || row.targetLanguage === row.chapter.novel.targetLanguage)
         const fresh = targets.filter(row => row.outputPath === null).map(row => row.id)
         if (fresh.length) await tx.translation.updateMany({ where:{id:{in:fresh}}, data:{status:'NOT_STARTED',error:null} })
         // A canceled regeneration must leave an earlier translation readable.

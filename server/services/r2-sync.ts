@@ -8,22 +8,17 @@ import { rasterContentType } from '../../shared/utils/raster-format'
 import { readerMedia } from '../../shared/utils/reader-media'
 import { dataRoot } from './storage'
 import { downloadFiles, downloadFolders, stillMatches, uploadStamp } from './download-inventory'
-import { type R2Client, r2Client, R2Error, r2KeyPath } from './r2-client'
+import { archiveBackupExcluded, archiveBackupPaths } from './archive-backup-policy'
+import { type R2Client, r2Client, R2Error } from './r2-client'
+import { r2ObjectKey } from './r2-key'
+export { R2_PREFIX, r2ObjectKey } from './r2-key'
 import { r2Database, r2Issue } from './r2-state'
 import { blobDigest, multipartDigests, MULTIPART_THRESHOLD, PART_BYTES } from './r2-multipart'
 
-export const R2_PREFIX = 'inkrail/'
 const INTERVAL = 10 * 60_000
 const RETRY = 2 * 60_000
 const LEASE = 120_000
 const LARGE = 8 * 1024 * 1024
-
-export function r2ObjectKey(path: string) {
-  if (!/^(library|archives|torrents)\//.test(path) || path.split('/').some(part => part.startsWith('.'))) throw new R2Error('invalid')
-  const name = R2_PREFIX + path
-  r2KeyPath(name)
-  return name
-}
 
 export function r2Mime(path: string, header: Uint8Array) {
   const other: Record<string, string> = {
@@ -113,6 +108,7 @@ export async function runR2Sync(client?: R2Client, concurrency = 16) {
         else queue.push(file)
       } catch (cause) { fail(cause) }
     }
+    const offline = archiveBackupPaths()
     let batch: Promise<void>[] = []
     for (const dir of downloadFolders) {
       const folder = await lstat(resolve(root, dir)).catch((e: NodeJS.ErrnoException) => {
@@ -121,7 +117,7 @@ export async function runR2Sync(client?: R2Client, concurrency = 16) {
       if (!folder) continue
       if (!folder.isDirectory() || folder.isSymbolicLink()) throw new R2Error('invalid')
       for await (const path of downloadFiles(root, dir)) {
-        if (path.split('/').some(part => part.startsWith('.'))) continue
+        if (offline.has(path) || path.split('/').some(part => part.startsWith('.'))) continue
         counts.total++
         batch.push(check(path))
         if (batch.length === 32) {
@@ -135,6 +131,7 @@ export async function runR2Sync(client?: R2Client, concurrency = 16) {
     phase = 'uploading'
     report()
     async function transfer(file: Entry) {
+      if (archiveBackupExcluded(file.path)) return
       const local = resolve(root, file.path)
       if (relative(realRoot, await realpath(local)).split(sep).join('/') !== file.path) throw new R2Error('invalid')
       const { body, md5, type, multipart } = await payload(local, file.size)
@@ -145,7 +142,7 @@ export async function runR2Sync(client?: R2Client, concurrency = 16) {
         // Retire the earlier receipt before replacing the object.
         if (file.md5) invalidate.run(target, file.path)
         for (let attempt = 0; ; attempt++) {
-          if (!valid()) return
+          if (!valid() || archiveBackupExcluded(file.path)) return
           try {
             if (multipart) await client!.putMultipart(r2ObjectKey(file.path), body, type, multipart)
             else await client!.put(r2ObjectKey(file.path), body, type, md5)

@@ -18,10 +18,17 @@ if ([IO.Path]::GetFileName($folder) -ne 'library-recovery' -or
 $path = [IO.Path]::Combine($folder, $FileName)
 function Assert-InkrailSnapshot([string]$File) {
   $entry = Get-Item -LiteralPath $File -Force
-  if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-      (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ne $Digest) {
+  if ($entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'Invalid library snapshot.'
   }
+  # A launcher can run Windows PowerShell without the Get-FileHash module.
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [IO.File]::OpenRead($entry.FullName)
+    try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $stream.Dispose() }
+  } finally { $sha.Dispose() }
+  if ($actual -ne $Digest) { throw 'Invalid library snapshot.' }
 }
 
 $shell = New-Object -ComObject Shell.Application

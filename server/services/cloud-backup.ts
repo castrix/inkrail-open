@@ -5,6 +5,7 @@ import { dataRoot } from './storage'
 import { baiduDatabase, baiduSettings } from './baidu-sync'
 import { r2Database, setR2Sync } from './r2-state'
 import { downloadFiles, downloadFolders, stillMatches } from './download-inventory'
+import { archiveBackupPaths } from './archive-backup-policy'
 import {
   BackupError, catalogSummary, packCatalog, portablePath, sha, unpackCatalog, type BackupFile
 } from './cloud-catalog'
@@ -32,11 +33,13 @@ export async function inspectBackup(db: DatabaseSync, remote: CloudRemote): Prom
 
 // A receipt alone can be left behind after a local deletion. Include only
 // this scan's managed files, with the exact version that completed upload.
-async function inventory(remote: CloudRemote, task: TaskControl) {
+async function inventory(remote: CloudRemote, task: TaskControl, priorFiles: BackupFile[] = []) {
   const isR2 = remote.provider === 'r2'
   const receipts = await (isR2 ? r2Database() : baiduDatabase())
   const root = dataRoot(), actual = await realpath(root)
   const files: BackupFile[] = []
+  const offline = archiveBackupPaths()
+  const prior = new Map(priorFiles.filter(file => offline.has(file.path)).map(file => [file.path,file]))
   try {
     const previous = receipts.prepare(isR2
       ? 'SELECT stamp,bytes,md5 AS hash,mime FROM copies WHERE target=? AND path=?'
@@ -57,6 +60,11 @@ async function inventory(remote: CloudRemote, task: TaskControl) {
       if (!dir.isDirectory() || dir.isSymbolicLink()) throw new BackupError('invalid')
       const batch: string[] = []
       for await (const name of downloadFiles(root, folder)) {
+        if (offline.has(name)) {
+          const preserved = prior.get(name)
+          if (preserved) files.push(preserved)
+          continue
+        }
         if (name.split('/').some(part => part.startsWith('.'))) continue
         batch.push(name)
         if (batch.length >= 32) {
@@ -76,15 +84,16 @@ export async function publishIndex(db: DatabaseSync, remote: CloudRemote, task: 
   const writer = hostWriter(db)
   if (writerRecord(db, provider)?.target !== target) throw new BackupError('setup')
   const previous = await remote.index()
-  let prior = 0
+  let prior = 0, priorFiles: BackupFile[] = []
   if (previous) {
     const data = await unpackCatalog(previous.data, provider)
     if (data.writer !== writer) throw new BackupError('remote')
     prior = data.titles.length
+    priorFiles = data.files
   }
   task.report('indexing')
   const watermark = libraryRevision()
-  const files = await inventory(remote, task)
+  const files = await inventory(remote, task, priorFiles)
   const catalog = await catalogFromLibrary(provider, writer, files)
   // A reset or a mistakenly selected empty database must not wipe a good index.
   if (prior && !catalog.titles.length) throw new BackupError('conflict')

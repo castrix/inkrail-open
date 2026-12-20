@@ -165,6 +165,8 @@ async function connected() { await refreshCloud(); await act('inspect') }
             <p>{{ subheading }}</p>
           </div>
         </div>
+        <R2BucketUsage v-if="provider === 'r2' && cloud.r2.bucket" :key="cloud.r2.bucket" :bucket="cloud.r2.bucket" />
+        <R2RecentlyDeleted v-if="provider === 'r2' && cloud.r2.bucket" :key="'deleted-' + cloud.r2.bucket" />
         <dl v-if="summary" class="totals">
           <div><dt>{{ summary.shelves === 1 ? 'Shelf' : 'Shelves' }}</dt><dd>{{ fmt(summary.shelves) }}</dd></div>
           <div><dt>{{ summary.titles === 1 ? 'Title' : 'Titles' }}</dt><dd>{{ fmt(summary.titles) }}</dd></div>

@@ -10,6 +10,12 @@ Tap the **Library** heading to switch shelves. Use **+** to create one. Each tab
 - A **+** beside a shelf name saves directly to your last choice for that source. The chevron opens the other destinations.
 - Open **…** on a book for download, move and removal actions. Removing a bookmark keeps the local files and reading progress. **Delete downloads** has its own confirmation.
 
+## Save clips by creator
+
+In a reel, tap the bookmark to save that clip. Pick a library on your first save. More clips by the same username on that source go into the same collection. The caption, tags, source link and clip details stay with each bookmark. Tap a hashtag to browse that tag, or the username to open the creator’s feed.
+
+Tap **Download clip** to save the bookmark and queue its MP4 on the Inkrail host. When the check mark appears, tap the download icon again to copy the file to your device. In a saved collection, **Show downloads only** limits playback to local files.
+
 ## Find a missing title
 
 Start with the named shelf. **All** leaves out private libraries and adult titles by default. Open the filter beside the search box in **All** to include either. These two choices apply only to **All**. An active search, format or tag filter can also narrow the list.

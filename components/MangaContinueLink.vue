@@ -1,11 +1,25 @@
 <script setup lang="ts">
 import { mangaPositionKey, type MangaPosition } from '~/shared/utils/manga-position'
 import type { MangaChapterReference } from '~/shared/scraper/types'
-const props = defineProps<{ source: string; book: string; path: string; chapters?: MangaChapterReference[]; label: string }>()
+const props = defineProps<{ source: string; book: string; path: string; chapters?: MangaChapterReference[]; label: string; threadPages?: { sourcePageId:string; position:number }[] }>()
 const saved = ref<MangaPosition | null>(null)
 onMounted(() => {
-  watch(() => [props.source, props.book], () => {
-    try { saved.value = JSON.parse(localStorage.getItem(mangaPositionKey(props.source, props.book)) || 'null') }
+  watch(() => [props.source, props.book, props.threadPages], () => {
+    try {
+      const key = mangaPositionKey(props.source, props.book)
+      saved.value = JSON.parse(localStorage.getItem(key) || 'null')
+      if (props.threadPages && saved.value) {
+        // Page numbers can change after a removal, including on another device.
+        const page = props.threadPages.find(row => row.sourcePageId === saved.value?.sourcePageId)
+        if (!page) {
+          saved.value = null
+          localStorage.removeItem(key)
+        } else if (page.position !== saved.value.position) {
+          saved.value.position = page.position
+          localStorage.setItem(key, JSON.stringify(saved.value))
+        }
+      }
+    }
     catch { saved.value = null }
   }, { immediate: true })
 })

@@ -10,6 +10,7 @@ import { r2Client, type R2Client } from './r2-client'
 import { r2Database } from './r2-state'
 import { r2ObjectKey } from './r2-sync'
 import { dataRoot } from './storage'
+import { archiveStoredExcluded, archiveBackupExcluded } from './archive-backup-policy'
 
 export type Delivery = { cdn: boolean, provider: 'baidu' | 'r2' }
 type Options = { poster?: boolean, attachment?: boolean }
@@ -20,6 +21,7 @@ export async function storedR2Url(stored: string, options: Options = {}, client?
   const ref = storedMediaReference(stored)
   if (ref.archived || (options.poster && readerMedia(ref.path)?.mediaType === 'video')) return null
   const path = relative(dataRoot(), ref.path).split(sep).join('/')
+  if (archiveBackupExcluded(path)) return null
   try {
     const key = r2ObjectKey(path)
     client ||= await r2Client()
@@ -40,7 +42,7 @@ export async function storedR2Url(stored: string, options: Options = {}, client?
 }
 
 export async function deliveryUrl(delivery: Delivery, stored: string, options: Options = {}) {
-  if (!delivery.cdn) return null
+  if (!delivery.cdn || archiveStoredExcluded(stored)) return null
   return delivery.provider === 'r2' ? storedR2Url(stored, options) : storedCdnUrl(stored, options.poster)
 }
 

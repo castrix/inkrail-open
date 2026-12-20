@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ title: string, library?: { id: string, name: string }, media: 'NOVEL' | 'MANGA' }>()
+defineProps<{ title: string, library?: { id: string, name: string } }>()
 </script>
 
 <template>
@@ -8,7 +8,7 @@ defineProps<{ title: string, library?: { id: string, name: string }, media: 'NOV
       <li><NuxtLink to="/library" class="hover:text-gold">Library</NuxtLink></li>
       <template v-if="library">
         <li aria-hidden="true">/</li>
-        <li><NuxtLink :to="{ path: '/library', query: { library: library.id, media } }" class="hover:text-gold">{{ library.name }}</NuxtLink></li>
+        <li><NuxtLink :to="{ path: '/library', query: { library: library.id } }" class="hover:text-gold">{{ library.name }}</NuxtLink></li>
       </template>
       <li aria-hidden="true">/</li>
       <li aria-current="page" class="min-w-0 max-w-full truncate text-white/65" :title="title">{{ title }}</li>

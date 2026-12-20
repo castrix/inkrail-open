@@ -2,6 +2,7 @@
 defineProps<{
   download?: string
   remove?: string
+  keep?: string
   disabled?: boolean
   removeDisabled?: boolean
   queued?: boolean
@@ -11,7 +12,7 @@ defineProps<{
   deferIcon?: boolean
   job?: 'paused' | 'busy'
 }>()
-defineEmits<{ download: [event: MouseEvent]; remove: [] }>()
+defineEmits<{ download: [event: MouseEvent]; remove: []; keep: [] }>()
 </script>
 
 <template>
@@ -22,6 +23,8 @@ defineEmits<{ download: [event: MouseEvent]; remove: [] }>()
     <template v-else>
       <button v-if="remove" type="button" class="download-target remove" :aria-label="remove" :title="remove"
         :disabled="disabled || removeDisabled" @click="$emit('remove')"><ActionIcon v-if="!deferIcon" name="remove" /></button>
+      <button v-if="keep" type="button" class="download-target save" :aria-label="keep" :title="keep"
+        :disabled="disabled" @click="$emit('keep')"><ActionIcon v-if="!deferIcon" name="restore" /></button>
       <button v-if="download" type="button" class="download-target"
         :class="[recheck ? 'text-muted' : 'save', { queued: queued || preparing }]" :aria-busy="preparing || undefined"
         :aria-label="preparing ? 'Preparing · ' + download : queued ? (queueLabel || 'Queued') + ' · ' + download : download"

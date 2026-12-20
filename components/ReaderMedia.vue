@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { r2Delivery } from '~/shared/utils/delivery'
 const props = defineProps<{ src: string, kind: 'video' | 'audio', name: string }>()
-const poster = computed(() => props.kind === 'video' ? props.src.replace(/\/media(?=\?|$)/, '/image') : undefined)
+const poster = computed(() => props.kind === 'video' && /\/media(?=\?|$)/.test(props.src)
+  ? props.src.replace(/\/media(?=\?|$)/, '/image') : undefined)
 const player = ref<HTMLMediaElement>()
 const failed = ref(false), revision = ref(0)
 const useLocal = ref(false)

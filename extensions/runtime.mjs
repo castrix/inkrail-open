@@ -11,12 +11,26 @@ export const sourceId = z.string().regex(/^[a-z][a-z0-9.-]{0,79}$/)
 const field = z.object({ key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/), label: z.string(), type: z.enum(['text', 'secret', 'select']), options: z.array(z.string()).optional(), default: z.string().optional() })
 export const manifestSchema = z.object({
   id: sourceId, name: z.string().min(1).max(120), version: z.string().regex(/^\d+\.\d+\.\d+$/), protocol: z.literal(1),
-  entry: z.literal('index.mjs'), mediaType: z.enum(['NOVEL', 'MANGA', 'FORUM']), contentRating: z.enum(['SAFE', 'ADULT']),
+  entry: z.literal('index.mjs'), mediaType: z.enum(['NOVEL', 'MANGA', 'FORUM', 'REELS']), contentRating: z.enum(['SAFE', 'ADULT']),
   language: z.string(), baseUrl: z.string().url(), icon: z.string().max(8).default('I'),
-  capabilities: z.array(z.enum(['search', 'browse', 'chapters', 'pages', 'chapterPages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser', 'threads'])),
+  capabilities: z.array(z.enum(['search', 'browse', 'chapters', 'pages', 'chapterPages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser', 'threads', 'reels'])),
   filters: z.array(field.extend({ browseOnly: z.boolean().optional() })).default([]), settings: z.array(field).default([]),
-  sourceLanguage: z.string().default('unknown')
+  sourceLanguage: z.string().default('unknown'),
+  verificationView: z.boolean().optional(),
+  browserTargets: z.array(z.object({
+    id: sourceId, name: z.string().min(1).max(80), icon: z.string().max(8).optional(),
+    baseUrl: z.string().url().refine(value => {
+      const url = URL.parse(value)
+      return url?.protocol === 'https:' && !url.username && !url.password
+    }), media: z.boolean().optional()
+  })).max(8).refine(items => new Set(items.map(item => item.id)).size === items.length).optional()
 })
+// '~' is never valid in a source id. Only targets from the installed, signed
+// manifest exist, and each gets its own status, lease and origin.
+export function browserTarget(manifest, key) {
+  if (manifest.id === key) return manifest
+  return manifest.browserTargets?.find(entry => manifest.id + '~' + entry.id === key)
+}
 const releaseSchema = z.object({ manifest: manifestSchema, url: z.string().url(), sha256: z.string().regex(/^[a-f0-9]{64}$/) })
 const indexSchema = z.object({ name: z.string().min(1), packages: z.array(releaseSchema).max(1000) })
 export function fingerprint(key) { return createHash('sha256').update(createPublicKey(key).export({ type: 'spki', format: 'der' })).digest('hex') }
@@ -107,7 +121,13 @@ class Runner {
     this.lastUsed = Date.now()
     return new Promise((resolve, reject) => {
       const id = randomUUID()
-      const timer = setTimeout(() => { this.child.stdin.write(JSON.stringify({ method: '$cancel', params: { id } }) + '\n'); this.close(Object.assign(new Error('Source request timed out'), { code: 'TIMEOUT' })) }, timeout)
+      const timer = setTimeout(() => {
+        this.child.stdin.write(JSON.stringify({ method: '$cancel', params: { id } }) + '\n')
+        const error = Object.assign(new Error('Source request timed out'), { code: 'TIMEOUT' })
+        // A slow preview must not kill downloads sharing this runner.
+        if (method === '$verificationView') { this.pending.delete(id); reject(error) }
+        else this.close(error)
+      }, timeout)
       this.pending.set(id, { resolve, reject, timer })
       this.child.stdin.write(JSON.stringify({ id, method, params }) + '\n')
     })
@@ -195,7 +215,12 @@ export class ExtensionManager {
       config.apiKey = process.env.NHENTAI_API_KEY
     }
     const runner = new Runner(resolve(this.root, 'packages', item.directory, 'index.mjs'), item.manifest, config, stateDir)
-    try { const health = await runner.call('health', {}, 10000); if (health?.protocol !== 1 || !item.manifest.capabilities.every(method => health.methods?.includes(method))) throw new Error('Incompatible source handshake or missing capability'); return runner }
+    try {
+      const health = await runner.call('health', {}, 10000)
+      if (health?.protocol !== 1 || !item.manifest.capabilities.every(method => health.methods?.includes(method)) ||
+        (item.manifest.verificationView && !health.verificationView)) throw new Error('Incompatible source handshake or missing capability')
+      return runner
+    }
     catch (error) { runner.close(); throw error }
   }
   async install(key, id, localUpdate) {
@@ -260,11 +285,25 @@ export class ExtensionManager {
       } catch (e) { candidate?.close(); throw e }
     })
   }
+  // Kept outside invoke(): neither workers nor source RPC can request frames
+  // or input. Viewing a closed window must never start an idle extension.
+  async verificationView(key, params) {
+    const id = key.split('~')[0]
+    sourceId.parse(id); await this.barrier
+    const item = (await this.load()).installed[id]
+    const runner = this.runners.get(id)
+    if (!item?.enabled || !item.manifest.capabilities.includes('browser') || !item.manifest.verificationView ||
+        !runner || runner.closed) throw unavailable()
+    const destination = browserTarget(item.manifest, key)
+    if (!destination) throw unavailable()
+    const origin = new URL(destination.baseUrl).origin
+    return runner.call('$verificationView', { ...params, origin, target: id === key ? undefined : destination.id }, 6500)
+  }
   async invoke(id, method, params = {}) {
     sourceId.parse(id); await this.barrier
     const item = (await this.load()).installed[id]
     if (!item?.enabled) throw unavailable()
-    const allowed = ['health', 'search', 'browse', 'metadata', 'chapters', 'pages', 'chapterPages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser', 'threads']
+    const allowed = ['health', 'search', 'browse', 'metadata', 'chapters', 'pages', 'chapterPages', 'chapter', 'asset', 'torrent', 'torrentFallback', 'resolve', 'browser', 'threads', 'reels']
     if (!allowed.includes(method) || (method !== 'health' && method !== 'metadata' && !item.manifest.capabilities.includes(method))) throw new Error('Source does not support this operation')
     let runner = this.runners.get(id)
     if (!runner || runner.closed) {

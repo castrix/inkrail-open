@@ -13,7 +13,7 @@ export default defineEventHandler(async event => {
   }).passthrough().parse(getQuery(event))
   const source = getRouterParam(event, 'source')!
   const manifest = await sourceManifest(source)
-  if (manifest.mediaType === 'FORUM') throw createError({ statusCode: 404, statusMessage: 'No book catalog for this source' })
+  if (['FORUM', 'REELS'].includes(manifest.mediaType)) throw createError({ statusCode: 404, statusMessage: 'No book catalog for this source' })
   const { revalidate, ...request } = params
   request.query = request.query.trim()
   if (source === 'hitomi') request.deferMetadata = true

@@ -48,7 +48,17 @@ async function apply(action: 'install' | 'enable' | 'disable' | 'configure' | 'r
 </script>
 <template>
   <AppDialog class="browse-dialog" :title="item.name" @close="!busy && emit('close')">
-    <div class="package-content">
+    <div v-if="item.builtIn" class="package-content">
+      <div class="flex items-center gap-3">
+        <ShelfIllustration scene="archive" class="w-24" />
+        <p class="browse-note">Import posts, media and archives by URL. Open saved downloads in your library.</p>
+      </div>
+      <div class="package-actions">
+        <NuxtLink class="btn btn-primary grow" to="/sources/archive"><ActionIcon name="download" /> Import from URL</NuxtLink>
+        <NuxtLink class="btn btn-quiet grow" to="/sources/archive?settings=cookies"><ActionIcon name="key" /> Session cookies</NuxtLink>
+      </div>
+    </div>
+    <div v-else class="package-content">
       <div class="browse-main">
         <BrowseSymbol :item="item" />
         <div class="browse-label"><strong>{{ item.repository }}</strong>
@@ -56,12 +66,9 @@ async function apply(action: 'install' | 'enable' | 'disable' | 'configure' | 'r
         </div>
       </div>
       <p class="package-id">{{ item.id }}</p>
-      <p v-if="!item.builtIn" class="browse-note">Publisher {{ (item.publisher || (item.bridge && tachiyomiPublisher.signingKey) || '')?.slice(0, 16) }}…</p>
+      <p class="browse-note">Publisher {{ (item.publisher || (item.bridge && tachiyomiPublisher.signingKey) || '')?.slice(0, 16) }}…</p>
       <p v-if="item.detached" class="browse-note">This source is installed. Its repository is disconnected. <NuxtLink class="text-gold" to="/repositories">Add its repository</NuxtLink> to check for updates.</p>
-      <template v-if="item.builtIn">
-        <NuxtLink class="btn btn-primary" to="/sources/archive">Import from URL</NuxtLink>
-      </template>
-      <template v-else-if="!summary.owner">
+      <template v-if="!summary.owner">
         <p class="browse-note">Sign in as the owner to install extensions or change settings.</p>
         <NuxtLink class="btn btn-primary" :to="ownerLink">Owner sign-in</NuxtLink>
       </template>
@@ -85,7 +92,7 @@ async function apply(action: 'install' | 'enable' | 'disable' | 'configure' | 'r
           <button class="btn btn-quiet text-[#ffaca4]" :disabled="!!busy" @click="confirmRemove = true">Uninstall</button>
         </div>
         <template v-if="!installing && item.enabled">
-          <NuxtLink v-if="!item.bridge" :to="'/sources/' + item.id" class="browse-link text-left">Open source</NuxtLink>
+          <NuxtLink v-if="!item.bridge" :to="'/sources/' + item.id + (item.mediaType === 'REELS' ? '/explore' : '')" class="browse-link text-left">Open source</NuxtLink>
           <div v-for="variant in selectedSources" :key="variant.id" class="language-row">
             <NuxtLink class="browse-link" :to="'/sources/' + bridgeId(variant.id, item.repoId)">{{ variant.name }} · {{ languageRow(variant.language).label }}</NuxtLink>
             <button v-if="variant.configurable" class="row-tool" :aria-label="languageRow(variant.language).label + ' preferences'" @click="preferences = bridgeId(variant.id, item.repoId)"><ActionIcon name="settings" /></button>
