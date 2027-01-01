@@ -16,6 +16,9 @@ test('archive saves append and deduplicate by forum thread and preserve the post
   await writeFile(database,'')
   process.env.DATA_DIR=root
   process.env.DATABASE_URL='file:'+database.replaceAll('\\','/')
+  // Prisma can load the host's .env. Keep this disposable shelf local.
+  process.env.INKRAIL_R2_PROFILE=''
+  process.env.INKRAIL_R2_ENDPOINT=''
   execFileSync(process.execPath,['node_modules/prisma/build/index.js','db','push','--skip-generate'],{windowsHide:true})
   const {default:db}=await import('../server/lib/prisma.ts')
   const {archiveCommand,storedMediaReference}=await import('../server/services/archive-files.ts')
@@ -54,6 +57,7 @@ test('archive saves append and deduplicate by forum thread and preserve the post
   ]}
   const part={...movie}
   const calls=[]
+  let movieTailRequests=0
   const server=createServer(async(req,res)=>{
     const chunks=[];for await(const data of req)chunks.push(data)
     const {method,params,source}=JSON.parse(Buffer.concat(chunks))
@@ -68,6 +72,7 @@ test('archive saves append and deduplicate by forum thread and preserve the post
     if(kind==='image')return send({status:'ok',media:{kind,base64:buffer.toString('base64')}})
     const {start,end}=params
     calls.push([kind,start])
+    if(params.token===movie.token && start===2097152 && movieTailRequests++===0)return send({status:'unavailable'})
     return send({status:'ok',media:{kind,type,start,total:buffer.length,base64:buffer.subarray(start,end+1).toString('base64')}})
   })
   server.listen(0,'127.0.0.1')
@@ -105,7 +110,8 @@ test('archive saves append and deduplicate by forum thread and preserve the post
   forgetThreadMedia('mock')
   await processNext()
   assert.ok(calls.includes('thread') && calls.includes('preview'))
-  assert.ok(calls.some(c=>c[0]==='video' && c[1]===2097152))
+  assert.equal(movieTailRequests,2)
+  assert.equal(calls.filter(c=>c[0]==='video' && c[1]===0).length,1)
   offer()
   assert.equal(await queue(mirror),1)
   await processNext()

@@ -620,6 +620,10 @@ test('pair review checks both files, blocks a changed costume and never falls th
     noseTowards:'left',faceOutsideArch:true}
   const verdict={sameIdentity:true,sameCostume:true,wholeFigure:true,equipment:'matches',intact:true,problem:'',anatomy}
   assert.equal(checkVisualReport(verdict),7.5)
+  const kneeling={...verdict,anatomy:{...anatomy,pose:'seated',standardStandingHuman:false,feetSeen:0,feetBearingWeight:0}}
+  assert.equal(checkVisualReport(kneeling),null)
+  assert.throws(()=>checkVisualReport({...kneeling,wholeFigure:false}),/framing/)
+  assert.throws(()=>checkVisualReport({...kneeling,intact:false}),/anatomy/)
   for (const part of ['armsSeen','handsSeen','legsSeen','feetSeen'])
     assert.throws(()=>checkVisualReport({...verdict,anatomy:{...anatomy,[part]:3,pose:'other'}}),/limbs/)
   assert.equal(checkVisualReport({...verdict,anatomy:{...anatomy,ordinaryLimbs:false,armsSeen:4,pose:'other'}}),null)
@@ -647,6 +651,34 @@ test('pair review checks both files, blocks a changed costume and never falls th
   })
   await assert.rejects(run({reviewImages:[body,portrait]}),{code:'AI_UNAVAILABLE'})
   assert.equal(networkCalls,0)
+})
+
+test('a disputed turn needs independent positive evidence from the body alone',async t=>{
+  const {reviewIllustration}=await import('../server/services/dictionary/skin-review.ts')
+  const root=process.env.DATA_DIR
+  const body=join(root,'rider.png'),portrait=join(root,'rider-head.png')
+  await sharp({create:{width:320,height:480,channels:3,background:'white'}}).png().toFile(body)
+  const anatomy={pose:'seated',standardStandingHuman:false,naturalProportions:true,ordinaryLimbs:true,
+    armsSeen:2,handsSeen:2,legsSeen:2,feetSeen:2,headInverted:false,neckContinuous:true,gravityCorrect:true,
+    matchesAction:true,noseTowards:'right',faceOutsideArch:true,handsBearingWeight:0,feetBearingWeight:0,
+    crownY:40,chinY:175,soleY:640}
+  const report={anatomy,sameIdentity:true,sameCostume:true,wholeFigure:true,equipment:'matches',
+    intact:true,problem:'',caption:'A rider with dark glasses.'}
+  let direction='left',checks=0
+  t.mock.method(codexWorker,'run',async req=>{
+    if(req.reviewImages.length>1) return {text:JSON.stringify(report)}
+    checks++
+    assert.deepEqual(req.reviewImages,[body])
+    return {text:JSON.stringify({noseTowards:direction,reason:'The nose points to the canvas edge.'})}
+  })
+  const review=()=>reviewIllustration(root,body,portrait,new AbortController().signal,
+    {name:'Rider',introducedAtPosition:7,evidenceJson:'[]'}, {id:'demo',targetLanguage:'id'},'en',
+    'Aria',[],undefined,{kind:'action',noseTowards:'left',handsBearingWeight:0,feetBearingWeight:0})
+  assert.equal((await review()).proportions.noseTowards,'left')
+  for(direction of ['right','front','hidden']) await assert.rejects(review(),/opposite side/)
+  report.intact=false
+  await assert.rejects(review(),/anatomy/)
+  assert.equal(checks,4)
 })
 
 test('the avatar follows its own outfit and keeps the configured Codex worker model',async t=>{

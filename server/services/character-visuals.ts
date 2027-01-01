@@ -307,10 +307,10 @@ async function renderPortrait(jobId:string,skinId:string) {
     const file=(suffix:string,ext:string)=>characterSkinPath(skin.profile.novel,skin.profile.entryId,base+suffix,ext)
     const path=file('','png'),optimized=file('.optimized','webp')
     const original=resolve(dir,'character.png')
-    const info=await sharp(original).metadata()
+    const info=await sharp(await readFile(original)).metadata()
     if (!info.width || !info.height || Math.abs(info.width/info.height-1)>.2) throw new Error('Invalid portrait dimensions')
     await copyFile(original,path)
-    await sharp(path).resize({width:512,height:512,fit:'inside',withoutEnlargement:true}).webp({quality:86,effort:5}).toFile(optimized)
+    await sharp(await readFile(path)).resize({width:512,height:512,fit:'inside',withoutEnlargement:true}).webp({quality:86,effort:5}).toFile(optimized)
     const evidence=await visualEvidence(skin.profile.novelId,skin.profile.entryId,skin.introducedAtPosition)
     const caption=(await reviewRenderedPair(jobId,dir,skin,skin.fullBodyOptimizedPath || skin.fullBodyPath!,optimized,evidence))?.caption
     await checkCancellation(jobId)
@@ -436,7 +436,7 @@ export async function processCharacterImageJob(jobId: string) {
     await mkdir(resolve(output, '..'), { recursive: true })
     await copyFile(resolve(workdir, generated), output)
     const optimized = characterSkinPath(skin.profile.novel, skin.profile.entryId, `${fileStem}.optimized`, 'webp')
-    await sharp(output).resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82, effort: 5 }).toFile(optimized)
+    await sharp(await readFile(output)).resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82, effort: 5 }).toFile(optimized)
     const fullBodyGenerated = files.includes('character-full.png') ? 'character-full.png' : files.find(file => IMAGE_EXTENSIONS.has(extname(file).toLowerCase()) && file.includes('full'))
     let fullBodyPath: string | null = null
     let fullBodyOptimizedPath: string | null = null
@@ -445,7 +445,7 @@ export async function processCharacterImageJob(jobId: string) {
       fullBodyPath = characterSkinPath(skin.profile.novel, skin.profile.entryId, `${fileStem}.full`, fullExtension)
       fullBodyOptimizedPath = characterSkinPath(skin.profile.novel, skin.profile.entryId, `${fileStem}.full.optimized`, 'webp')
       await copyFile(resolve(workdir, fullBodyGenerated), fullBodyPath)
-      await sharp(fullBodyPath).resize({ width: 768, height: 1152, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82, effort: 5 }).toFile(fullBodyOptimizedPath)
+      await sharp(await readFile(fullBodyPath)).resize({ width: 768, height: 1152, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82, effort: 5 }).toFile(fullBodyOptimizedPath)
     }
     if ((redesign || brief) && !fullBodyPath) throw new Error('A revision requires the complete illustration pair')
     const audit=fullBodyOptimizedPath ? await reviewRenderedPair(job.id,workdir,skin,fullBodyOptimizedPath,optimized,evidence,

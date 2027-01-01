@@ -6,7 +6,7 @@ export default defineNuxtConfig({
   runtimeConfig: {
     ownerPassword: '',
     ownerSessionSecret: '',
-    authBypass: process.env.AUTH_BYPASS === 'true',
+    authBypass: false,
     remoteBrowserControl: process.env.REMOTE_BROWSER_CONTROL === 'true',
     codexTranslationModel: process.env.CODEX_TRANSLATION_MODEL || '',
     codexTranslationReasoningEffort: process.env.CODEX_TRANSLATION_REASONING_EFFORT || 'low',

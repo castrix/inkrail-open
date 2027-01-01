@@ -6,7 +6,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import { baiduDatabase, baiduSettings } from './baidu-sync'
 import { r2Database } from './r2-state'
-import { blobDigest, multipartDigests } from './r2-multipart'
+import { blobDigest, multipartDigests, PART_BYTES } from './r2-multipart'
+import { fileRanges } from './file-ranges'
 import { dataRoot, writeAtomic } from './storage'
 import { fingerprint, sha256 } from './download-inventory'
 import { BackupError, type BackupCatalog, type BackupFile, catalogSummary, portablePath, sha, unpackCatalog } from './cloud-catalog'
@@ -40,8 +41,8 @@ async function destination(path: string) {
 
 async function digest(path: string, hash: string) {
   if (hash.length === 64) return sha256(path)
-  const body = await openAsBlob(path)
-  return hash.includes('-') ? (await multipartDigests(body)).md5 : blobDigest(body)
+  if (hash.includes('-')) return (await multipartDigests(await fileRanges(path, PART_BYTES))).md5
+  return blobDigest(await openAsBlob(path))
 }
 
 async function copyOne(remote: CloudRemote, file: BackupFile, signal: AbortSignal, verified?: string) {

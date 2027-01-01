@@ -22,7 +22,7 @@ function remember<T extends {expires:number}>(map:Map<string,T>,id:string,value:
   }
 }
 
-// Bind the owner's selection to a post while processing the validated source
+// Bind the selection to a post while processing the validated source
 // response. URLs, titles, file paths and playback tokens are never client input.
 function attach(parts:ForumPart[],where:Location) {
   for(const part of parts) {
@@ -30,7 +30,9 @@ function attach(parts:ForumPart[],where:Location) {
     if(!('fileId' in part) || !part.fileId || !part.token)continue
     const expires=Date.now()+lifetime
     if(part.kind==='share') {
-      if(where.parents.length<3)remember(shares,part.token,{...where,parents:[...where.parents,part.fileId],expires})
+      if(where.parents.length>=3)continue
+      part.downloadable=true
+      remember(shares,part.token,{...where,parents:[...where.parents,part.fileId],expires})
       continue
     }
     const kind=part.kind==='embed'?'video':part.kind

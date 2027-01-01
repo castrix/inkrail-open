@@ -35,10 +35,17 @@ export async function verificationTarget(source: string, baseUrl: string) {
   })
   if (!job?.novelId || !URL.canParse(baseUrl)) return
   const ids = payloadChapterIds(job.payload)
-  const chapter = await prisma.chapter.findFirst({
-    where:{ novelId:job.novelId, scrapeStatus:{ in:unfinishedChapterStates }, ...(ids ? { id:{ in:ids } } : {}) },
-    orderBy:{position:'asc'}, select:{sourceUrl:true}
-  })
+  // Keep each IN clause below SQLite's bind limit. Prisma can otherwise
+  // split the query and panic when merging the ordered findFirst results.
+  let chapter: {position:number; sourceUrl:string} | null = null
+  for (let offset=0; offset<(ids?.length ?? 1); offset+=500) {
+    const batch = ids?.slice(offset,offset+500)
+    const first = await prisma.chapter.findFirst({
+      where:{ novelId:job.novelId, scrapeStatus:{ in:unfinishedChapterStates }, ...(batch ? { id:{ in:batch } } : {}) },
+      orderBy:{position:'asc'}, select:{position:true,sourceUrl:true}
+    })
+    if (first && (!chapter || first.position < chapter.position)) chapter=first
+  }
   if (!chapter || !URL.canParse(chapter.sourceUrl)) return
   const url = new URL(chapter.sourceUrl)
   if (url.protocol !== 'https:' || url.origin !== new URL(baseUrl).origin || url.username || url.password) return

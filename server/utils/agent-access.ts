@@ -5,7 +5,7 @@ import { directCloudHost } from './cloud-host'
 export function agentAccess(event: H3Event) {
   setHeader(event, 'cache-control', 'private, no-store')
   const local = directCloudHost(event)
-  if (!local || !useRuntimeConfig().authBypass) requireOwner(event)
+  requireOwner(event)
   if (event.method !== 'GET') {
     const origin = getHeader(event, 'origin')
     const site = getHeader(event, 'sec-fetch-site')

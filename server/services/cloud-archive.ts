@@ -1,4 +1,3 @@
-import { openAsBlob } from 'node:fs'
 import { inflateRaw } from 'node:zlib'
 import { promisify } from 'node:util'
 import { imageContentType } from '../utils/image-format'
@@ -7,14 +6,15 @@ import { NetdiskReader, openNetdisk } from './baidu-session-read'
 import { currentMount } from './cloud-setup-state'
 import { baiduTransport } from './baidu-transport'
 import { realpath } from 'node:fs/promises'
-import { BlobReader, HttpReader, ZipReader } from '@zip.js/zip.js'
+import { HttpReader, Reader, ZipReader } from '@zip.js/zip.js'
 import { storedCdnLinks } from './baidu-cdn'
 import { storedR2Url } from './cloud-delivery'
 import { imageEntry, storedMediaReference } from './archive-files'
-import { baiduSettings, fingerprint } from './baidu-sync'
+import { baiduSettings } from './baidu-sync'
+import { fileRanges, type FileRanges } from './file-ranges'
 import { dataRoot } from './storage'
 import prisma from '../lib/prisma'
-import { readerMedia } from '../../shared/utils/reader-media'
+import { MAX_ARCHIVE_IMAGE_BYTES, readerMedia } from '../../shared/utils/reader-media'
 
 export async function archivePage(id: string) {
   const page = await prisma.mangaPage.findUnique({ where: { id }, select: { imagePath: true, downloadStatus: true } })
@@ -23,7 +23,17 @@ export async function archivePage(id: string) {
 }
 
 type Member = { offset: number, compressedSize: number, size: number, method: number }
-type Source = BlobReader | HttpReader | NetdiskReader
+class LocalZipReader extends Reader<FileRanges> {
+  constructor(private readonly file: FileRanges) {
+    super(file)
+    this.size = file.size
+  }
+
+  override readUint8Array(offset: number, length: number) {
+    return this.file.read(offset, length)
+  }
+}
+type Source = LocalZipReader | HttpReader | NetdiskReader
 const reads = new Map<string, { until: number, reader: Promise<Source> }>()
 async function remoteReader(key: string, url: string, path: string, provider: 'r2'|'baidu'): Promise<Source> {
   const cached = reads.get(key)
@@ -89,8 +99,9 @@ export async function memberFor(ref: ReturnType<typeof storedMediaReference>) {
     // R2 only signs a completed torrent with a verified receipt. Its original
     // ZIP is seekable exactly like an imported archive.
     if (folder !== 'archives' && folder !== 'torrents') return null
-    key = p + ':' + await fingerprint(p)
-    source = new BlobReader(await openAsBlob(p))
+    const file = await fileRanges(p, MAX_ARCHIVE_IMAGE_BYTES)
+    key = p + ':' + file.version
+    source = new LocalZipReader(file)
   } catch (cause: any) {
     if (cause.code !== 'ENOENT') throw cause
     // Signing timestamps rotate. Do not cache credentials or rebuild the
@@ -124,11 +135,12 @@ export async function cloudArchiveImage(stored: string) {
   const file = await memberFor(ref)
   if (!file) return null
   const { reader, member } = file
-  const limit = 64 * 1024 * 1024
+  const limit = MAX_ARCHIVE_IMAGE_BYTES
   if (!member || !Number.isSafeInteger(member.start) || member.start < 0 ||
       member.size < 1 || member.size > limit || member.compressedSize < 1 || member.compressedSize > limit) return null
-  const data = Buffer.from(await reader.readUint8Array(member.start,member.compressedSize))
-  if (data.length !== member.compressedSize) return null
+  const bytes = await reader.readUint8Array(member.start,member.compressedSize)
+  if (bytes.byteLength !== member.compressedSize) return null
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const body = member.method === 8 ? await promisify(inflateRaw)(data, { maxOutputLength: member.size }) : data
   if (body.length !== member.size) return null
   return { body, contentType: imageContentType(body, ref.entry) }

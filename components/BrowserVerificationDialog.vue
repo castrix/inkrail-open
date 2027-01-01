@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { forumIssueLabel, imageIssueLabel, type BrowserSession, type SessionSource } from '~/shared/utils/browser-sessions'
+import { accountHints, forumIssueLabel, imageIssueLabel, type BrowserSession, type SessionSource } from '~/shared/utils/browser-sessions'
 
 const props = defineProps<{ source: SessionSource, session?: BrowserSession, busy?: string, problem?: string, directImage?: string, testImage?: boolean, autoDisplay?:boolean }>()
 const emit = defineEmits<{ close: [], finish: [acceptImage:boolean], check: [], open: [], pc: [], switchBrowser: [] }>()
 const open = computed(() => !!props.session?.canClose)
 const ready = computed(() => props.session?.status === 'READY')
 const pcInput = computed(() => open.value && !props.source.parent && props.source.engine==='Windows WebView2' &&
-  (props.session?.forumIssue==='signed_out' || props.session?.forumIssue==='two_step'))
+  (!props.source.media && !ready.value || props.session?.forumIssue==='signed_out' || props.session?.forumIssue==='two_step'))
 const transferReady=computed(()=>ready.value && props.source.engine==='Windows WebView2' && !!props.session?.imageWidth && !!props.session.imageHeight)
 const imageLink = computed(() => props.source.media ? (props.testImage ? props.source.testImageUrl : props.directImage) : undefined)
 const stalled = computed(() => !!goonboxPage(imageLink.value) && props.session?.imageIssue === 'stalled' && open.value)
 const liveLabel = computed(() => {
   if (ready.value) return 'Ready'
+  if (props.session?.accountStep) return props.session.accountStep==='verification' ? 'Pending' : 'Sign in'
   switch (props.session?.forumIssue) {
     case 'loading': return 'Loading'
     case 'signed_out': return 'Sign in'
@@ -41,6 +42,7 @@ const hint = computed(() => {
   if (transferReady.value) return 'Original · '+props.session!.imageWidth+' × '+props.session!.imageHeight
   if (props.directImage && ready.value) return 'Original detected. Close to load it in Inkrail.'
   if (notice.value) return notice.value
+  if (props.session?.accountStep) return accountHints[props.session.accountStep]
   if (props.session?.forumIssue) return forumIssueLabel[props.session.forumIssue]
   if (stalled.value) return 'Still waiting for GoonBox. This tab stays open.'
   if (props.session?.imageIssue === 'verification' && imageLink.value) return 'Complete the check here. Inkrail will detect the image.'

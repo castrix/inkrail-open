@@ -14,6 +14,7 @@ import { r2ObjectKey } from './r2-key'
 export { R2_PREFIX, r2ObjectKey } from './r2-key'
 import { r2Database, r2Issue } from './r2-state'
 import { blobDigest, multipartDigests, MULTIPART_THRESHOLD, PART_BYTES } from './r2-multipart'
+import { fileRanges } from './file-ranges'
 
 const INTERVAL = 10 * 60_000
 const RETRY = 2 * 60_000
@@ -35,11 +36,16 @@ async function payload(path: string, size: number) {
     const bytes = await readFile(path)
     return { body: new Blob([bytes]), md5: createHash('md5').update(bytes).digest('hex'), type: r2Mime(path, bytes), multipart: undefined }
   }
-  // File-backed blobs keep multi-gigabyte archives out of the Node heap.
+  if (size >= MULTIPART_THRESHOLD) {
+    const body = await fileRanges(path, PART_BYTES)
+    if (body.size !== size) throw new R2Error('integrity')
+    const type = r2Mime(path, await body.read(0, 12))
+    const multipart = await multipartDigests(body)
+    return { body, md5: multipart.md5, type, multipart }
+  }
   const body = await openAsBlob(path)
   const header = new Uint8Array(await body.slice(0, 12).arrayBuffer())
-  const multipart = size >= MULTIPART_THRESHOLD ? await multipartDigests(body) : undefined
-  return { body, md5: multipart?.md5 || await blobDigest(body), type: r2Mime(path, header), multipart }
+  return { body, md5: await blobDigest(body), type: r2Mime(path, header), multipart: undefined }
 }
 
 type Entry = { path: string, stamp: string, size: number, md5?: string, mime?: string }

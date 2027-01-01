@@ -30,7 +30,7 @@ export type ForumProvider = typeof forumProviders[number]
 export type ForumFormat = typeof forumFormats[number]
 export type ForumMedia = ({ kind: 'image' | 'audio' | 'video'; token: string; full?: string; poster?: string; label?: string; href?: string }
   | { kind: 'embed'; provider: ForumProvider; key: string; label?: string; href?: string; player?:string; variant?:'channel'|'vod'; start?:number; poster?:string; token?:string }
-  | { kind: 'share'; token:string; href:string; label?:string; poster?:string; service?:string }
+  | { kind: 'share'; token:string; href:string; label?:string; poster?:string; service?:string; downloadable?:boolean }
   | { kind: 'archive'; token:string; label:string; href?:string; poster?:string }) & { fileId?: string; saveId?:string; bytes?:number }
 export type ThreadCollection = {
   slug?:string; count:number; shelf?:string

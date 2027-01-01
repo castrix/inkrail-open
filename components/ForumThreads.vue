@@ -159,10 +159,18 @@ async function load(mode: Tab, append = false, submitted = false) {
   target.problem = undefined
   loadingMore.value = append
   try {
-    const result: ForumResponse = await $fetch('/api/extensions/' + props.manifest.id + '/threads', {
+    const request = (): Promise<ForumResponse> => $fetch('/api/extensions/' + props.manifest.id + '/threads', {
       method: 'POST', retry: 0, signal: active.signal,
       body: mode === 'watched' ? { action: mode, cursor } : { action: mode, cursor, query: target.query, titlesOnly: target.titlesOnly }
     })
+    let result = await request()
+    // A fresh WebView can briefly fail the first visit. Never replay search,
+    // a pagination cursor, a sign-in request or a verification challenge.
+    if (!active.signal.aborted && mode === 'watched' && !cursor && (result.status === 'unavailable' || result.status === 'busy')) {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      if (active.signal.aborted) return
+      result = await request()
+    }
     if (active.signal.aborted) return
     if (result.status !== 'ok') {
       target.problem = result.status

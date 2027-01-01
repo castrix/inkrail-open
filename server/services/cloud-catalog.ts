@@ -47,7 +47,7 @@ const id = z.string().regex(/^[\w-]{1,120}$/)
 const date = z.number().int().min(0).max(8640000000000000)
 const text = z.string().max(4096)
 const short = text.nullable()
-const kind = z.enum(['MANGA', 'NOVEL'])
+const kind = z.enum(['MANGA', 'NOVEL', 'REELS'])
 const hash = z.string().regex(/^(?:[a-f0-9]{32}(?:-[1-9]\d{0,3})?|[a-f0-9]{64})$/)
 const path = z.string().refine(portablePath)
 const media = z.object({
@@ -120,13 +120,15 @@ export function catalogSummary(c: BackupCatalog) {
     savedAt: c.savedAt, shelves: c.shelves.length, titles: c.titles.length,
     manga: c.titles.filter(t => t.mediaType === 'MANGA').length,
     novels: c.titles.filter(t => t.mediaType === 'NOVEL').length,
+    reels: c.titles.filter(t => t.mediaType === 'REELS').length,
     files: c.files.length, bytes: c.files.reduce((s, f) => s + f.bytes, 0),
     pages: c.pages.filter(p => p.imagePath).length, chapters: c.chapters.filter(p => p.sourcePath).length,
     translations: c.translations.length
   }
 }
 
-export const indexFile = (name: string) => /^library\/[^/]+\/(?:manga-chapters|metadata(?:\.id)?)\.json$/.test(name)
+// Saved Reels read one local JSON file per clip, even when the video is streamed.
+export const indexFile = (name: string) => /^library\/[^/]+\/(?:manga-chapters|metadata(?:\.id)?|reels\/\d{6,})\.json$/.test(name)
 
 export function validateCatalog(input: unknown, provider: CloudProvider) {
   try {

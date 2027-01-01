@@ -12,6 +12,8 @@ Each running or queued job shows its estimated remaining time and finish time in
 
 Choose **Logs** on a failed, paused or retried job to see its message, recent attempts and any available chapter or page errors. **HTTP 429** means a source asked Inkrail to slow down. A local cooldown means Inkrail held a request after the source signaled a limit. The pacing switch controls the interval between requests. Switching it off leaves source limits in effect.
 
+In **Download settings → Rate limits**, enter a delay from 0 to 300,000 milliseconds per source. The default is 3,500 ms between novel chapter starts, 350 ms between manga pages and 0 ms of added delay for forum and reel downloads. Novel workers share the source interval. Turning pacing off preserves your value. **Reset** restores the default.
+
 When downloads pause, read the job message first. For source verification, follow [Browser sessions](hosting.md#browser-sessions), then choose **Resume waiting** for that source. Use **Resume all** in a queue to retry its eligible jobs together.
 
 ## Cancel jobs

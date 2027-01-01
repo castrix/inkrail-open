@@ -74,6 +74,7 @@ export async function measureQueue(snapshot:WorkerSnapshot) {
   const running = open.filter(row => row.status==='RUNNING')
   pruneSamples(new Set(running.map(row => row.id)))
   const paced = new Set<string>()
+  const intervals=new Map<string,number>()
   const sources = new Set(open.filter(row => row.type==='SCRAPE_CHAPTERS' && row.source).map(row => row.source))
   const history = new Map<string, Awaited<ReturnType<typeof typicalTimes>>>()
   const batchSizes = new Map<string,number>()
@@ -83,7 +84,12 @@ export async function measureQueue(snapshot:WorkerSnapshot) {
   }
   const observed = new Map<string, ReturnType<typeof observe>>()
   await Promise.all([
-    ...[...sources].map(async source => { if ((await getDownloadSettings(source).catch(() => null))?.rateLimit) paced.add(source) }),
+    ...[...sources].map(async source => { const settings=await getDownloadSettings(source).catch(()=>null)
+      if (settings?.rateLimit) {
+        const delay=settings.delayMs ?? chapterIntervalMs
+        if(delay>0) paced.add(source)
+        intervals.set(source,delay)
+      } }),
     ...[...new Set(open.map(row => row.type))].map(async type => history.set(type,await typicalTimes(type))),
     ...running.map(async row => observed.set(row.id,observe(row,now,await recentCompletions(row))))
   ])
@@ -104,7 +110,7 @@ export async function measureQueue(snapshot:WorkerSnapshot) {
     const unit = rates.get(speedKey(row)) || history.get(row.type)?.(row.source)
     const typical = unit && row.type==='EXTRACT_ENTITIES' && row.status==='RUNNING'
       ? unit * (batchSizes.get(batchKey(row)) || 1) : unit
-    const min = row.type==='SCRAPE_CHAPTERS' && paced.has(row.source) ? chapterIntervalMs : 0
+    const min = row.type==='SCRAPE_CHAPTERS' ? intervals.get(row.source) ?? 0 : 0
     estimates.set(row.id,runtimeFor(row, now, typical, min, observed.get(row.id)))
   }
   // Use the pool's actual allocation, including automatic slots shared across

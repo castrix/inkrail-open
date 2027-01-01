@@ -9,7 +9,7 @@ const build = process.env.INKRAIL_CLOUD_BIN_BUILD
 const capture = process.env.INKRAIL_TEST_SCREENSHOTS
 const engines = [chromium, webkit].filter(engine => !process.env.INKRAIL_TEST_ENGINE || engine.name() === process.env.INKRAIL_TEST_ENGINE)
 for (const engine of engines) test(engine.name() + ' Cloud Bin owner, Library menu, gallery, chapters and queue actions', { skip: !build }, async t => {
-  const { origin, password, setup } = await binServer(t, build)
+  const { origin, setup } = await binServer(t, build)
   const browser = await engine.launch()
   const errors = []
   try {
@@ -88,15 +88,8 @@ for (const engine of engines) test(engine.name() + ' Cloud Bin owner, Library me
 
     await open('/library')
     await button('Switch library').click()
-    await show(link('Cloud Bin').locator('small').filter({ hasText: 'Unlock with owner password' }))
-    await shot('menu-locked')
+    assert.equal(await page.getByText('Unlock with owner password').count(), 0)
     await link('Cloud Bin').click()
-    await show(heading('Unlock Cloud Bin'))
-    await fits()
-    await shot('locked')
-    await link('Unlock Inkrail').click()
-    await page.getByLabel('Owner password').fill(password)
-    await button('Enter library').click()
     await show(heading('Cloud Bin is empty'))
     await fits()
     await shot('empty')

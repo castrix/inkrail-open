@@ -1,4 +1,6 @@
 export type ReaderMediaType = 'image' | 'video' | 'audio'
+// The index, local extractor and cloud readers must accept the same ZIP members.
+export const MAX_ARCHIVE_IMAGE_BYTES = 96 * 1024 * 1024
 const videoTypes: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', ogv: 'video/ogg' }
 const audioTypes: Record<string, string> = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac' }
 export function readerMedia(name: string): { mediaType: ReaderMediaType, contentType: string } | undefined {

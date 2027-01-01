@@ -4,12 +4,14 @@ import { createReadStream, openAsBlob } from 'node:fs'
 import { multipartDigests } from '../server/services/r2-multipart'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { parseArgs } from 'node:util'
 import { load } from 'cheerio'
 import { r2Client, R2Error } from '../server/services/r2-client'
 import { r2Database, r2Issue } from '../server/services/r2-state'
 import { R2_PREFIX } from '../server/services/r2-sync'
 import { downloadFiles, downloadFolders, stillMatches } from '../server/services/download-inventory'
 import { dataRoot } from '../server/services/storage'
+import { checkR2Origin } from './r2-origin'
 
 async function digest(path: string, etag: string) {
   if (etag.includes('-')) return (await multipartDigests(await openAsBlob(path))).md5
@@ -85,7 +87,17 @@ async function verify(full: boolean) {
   } finally { db.close() }
 }
 
-verify(process.argv.includes('--full')).catch(error => {
-  console.error('Could not complete R2 audit', r2Issue(error))
+async function main() {
+  const { values } = parseArgs({ options: { full: { type: 'boolean' }, origin: { type: 'string' } } })
+  if (values.origin === undefined) return verify(Boolean(values.full))
+  const result = await checkR2Origin(await r2Client(), values.origin)
+  console.log(JSON.stringify(result))
+  if (!result.ok) process.exitCode = 1
+  else if (values.full) await verify(true)
+}
+
+main().catch(error => {
+  if (error?.code?.startsWith('ERR_PARSE_ARGS_')) console.error('Usage: npm run r2:verify -- [--origin <Inkrail URL>] [--full]')
+  else console.error('Could not complete R2 audit', r2Issue(error))
   process.exitCode = 1
 })

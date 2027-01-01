@@ -66,3 +66,48 @@ describe('download cooldown toggle', () => {
     expect(finished).toBe(true)
   })
 })
+
+describe('custom source intervals', () => {
+  afterEach(() => { vi.useRealTimers();vi.resetAllMocks() })
+  it('keeps the existing chapter, page and media defaults for legacy settings', async()=>{
+    const {defaultDownloadDelay}=await import('../server/services/download-settings')
+    expect(['NOVEL','MANGA','FORUM','REELS'].map(defaultDownloadDelay)).toEqual([3500,350,0,0])
+    read.mockResolvedValue('{"rateLimit":false,"delayMs":1250}')
+    expect(await setDownloadSettings('wtr-lab',true)).toEqual({source:'wtr-lab',rateLimit:true,delayMs:1250})
+    expect(await setDownloadSettings('wtr-lab',true,null)).toEqual({source:'wtr-lab',rateLimit:true})
+    await expect(setDownloadSettings('wtr-lab',true,-1)).rejects.toThrow()
+    await expect(setDownloadSettings('wtr-lab',true,1.5)).rejects.toThrow()
+  })
+  it('applies new delays to workers already queued and isolates other sources',async()=>{
+    vi.useFakeTimers()
+    let novel=8500
+    read.mockImplementation(async (path:string)=>JSON.stringify({rateLimit:true,delayMs:path.includes('change-me')?novel:125}))
+    const ready:string[]=[]
+    const start=(s:string,i:number)=>paceChapterStart(s).then(()=>ready.push(s+i))
+    const all=[start('change-me',1),start('change-me',2),start('change-me',3),start('other',1),start('other',2)]
+    await vi.advanceTimersByTimeAsync(126)
+    expect(ready).toEqual(['change-me1','other1','other2'])
+    novel=1500
+    await vi.advanceTimersByTimeAsync(1373)
+    expect(ready.length).toBe(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ready.at(-1)).toBe('change-me2')
+    await vi.advanceTimersByTimeAsync(1500)
+    await Promise.all(all)
+    expect(ready.at(-1)).toBe('change-me3')
+  })
+  it('uses the page setting and permits zero extra time',async()=>{
+    const {paceDownload}=await import('../server/services/download-settings')
+    vi.useFakeTimers()
+    read.mockResolvedValue('{"rateLimit":true,"delayMs":620}')
+    let done=false
+    const wait=paceDownload('pages').then(()=>{done=true})
+    await vi.advanceTimersByTimeAsync(619)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await wait
+    read.mockResolvedValue('{"rateLimit":true,"delayMs":0}')
+    await paceDownload('pages')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

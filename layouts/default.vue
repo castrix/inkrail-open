@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const config = useRuntimeConfig()
 const route = useRoute()
+const passwordless = useState('owner-auth-optional', () => false)
 const reader = computed(() => route.name?.toString().includes('chapters') || route.path.endsWith('/read'))
 const publicGuide = useState('public-guide', () => false)
 const framed = computed(() => !reader.value && route.path !== '/login' && !(publicGuide.value && route.path.startsWith('/docs')))
@@ -105,7 +106,7 @@ async function logout() {
           <DailySyncMenu v-if="item.path === '/schedules'" data-landing="more" />
           <NuxtLink v-else :to="item.path" :external="item.path === '/offline.html'" :aria-current="selected(item.path) ? 'location' : undefined" :class="{ chosen: selected(item.path) }"><NavPortrait :name="item.icon" />{{ item.title }}</NuxtLink>
         </template>
-        <button @click="logout"><NavPortrait name="lock" />Lock Inkrail</button>
+        <button v-if="!passwordless" @click="logout"><NavPortrait name="lock" />Lock Inkrail</button>
       </nav>
     </aside>
     <AppDialog v-if="menu && framed" class="tools-sheet" title="Tools" @close="menu = false">
@@ -117,7 +118,7 @@ async function logout() {
             <NavPortrait :name="item.icon" />{{ item.title }}<ActionIcon class="ml-auto" name="next" />
           </NuxtLink>
         </template>
-        <button @click="logout"><NavPortrait name="lock" />Lock Inkrail</button>
+        <button v-if="!passwordless" @click="logout"><NavPortrait name="lock" />Lock Inkrail</button>
       </nav>
     </AppDialog>
     <!-- Changing this element or its key remounts the incoming page and

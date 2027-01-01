@@ -11,6 +11,8 @@ import { targetFor } from './dictionary/language'
 import { languageLabel, usesHan } from '../../shared/utils/translation-languages'
 import { scanSource } from './dictionary/scan'
 import { reviewChapter } from './dictionary/transitions'
+import { reviewAlias } from './dictionary/alias-review'
+import { reviewLabels } from './dictionary/label-review'
 import { completedPosition } from '../../shared/utils/dictionary'
 
 interface ExtractedEntity {
@@ -458,13 +460,30 @@ export async function processDictionaryReconcileJob(jobId: string) {
   const job = await beginJob(jobId)
   if (!job) return
   if (!job.novelId) throw new Error('Dictionary reconciliation job has no novel')
-  const payload = (() => { try { return JSON.parse(job.payload || '{}') } catch { return {} } })() as { throughPosition?: number, repairTranslations?: boolean, identityChapterId?:string }
+  const payload = (() => { try { return JSON.parse(job.payload || '{}') } catch { return {} } })() as {
+    throughPosition?:number, repairTranslations?:boolean, identityChapterId?:string,
+    nameReview?:{kind:'alias'|'labels',entryIds:string[],apply:boolean}
+  }
   const progress = await prisma.readingProgress.findUnique({ where: { novelId: job.novelId }, include: { chapter: { select: { position: true } } } })
   const throughPosition = payload.throughPosition || progress?.chapter.position || 0
   const workdir = resolve(dataRoot(), 'encyclopedia-work', job.id)
   try {
     await mkdir(workdir, { recursive: true })
     const legacy = dictionaryMode()==='legacy'
+    if (payload.nameReview) {
+      const {kind,entryIds,apply}=payload.nameReview
+      if (legacy || !['alias','labels'].includes(kind) || !Array.isArray(entryIds)) throw new Error('Unsupported character review')
+      const result=kind==='labels'
+        ? await reviewLabels(job.novelId,entryIds,workdir,job.id,runAgent,apply===true)
+        : await reviewAlias(job.novelId,entryIds,Math.min(throughPosition,completedPosition(progress)),workdir,job.id,runAgent,apply===true)
+      const total='total' in result ? result.total : 1
+      await checkCancellation(job.id)
+      await prisma.scrapeJob.update({where:{id:job.id,status:'RUNNING'},data:{
+        status:'COMPLETED',progress:total,total,completedAt:new Date(),error:null
+      }})
+      console.info('[dictionary name review]',JSON.stringify({jobId:job.id,...result}))
+      return
+    }
     if (payload.identityChapterId) {
       if (legacy) throw new Error('Enable the consistent dictionary before reviewing identities')
       const chapter=await prisma.chapter.findFirstOrThrow({

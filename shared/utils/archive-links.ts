@@ -17,7 +17,7 @@ export function canonicalArchiveUrl(value: string) {
   url.hash = ''
   const host = url.hostname.replace(/^www\./, '')
   if (FILESTER_HOSTS.includes(host)) {
-    const match = url.pathname.match(/^\/d\/([A-Za-z0-9]+)\/?$/)
+    const match = url.pathname.match(/^\/d\/([\w-]{2,96})\/?$/)
     if (!match) throw new Error('Paste a Filester download page URL, such as https://filester.me/d/bLhmYNa')
     return `https://${host}/d/${match[1]}`
   }

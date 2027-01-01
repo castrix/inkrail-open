@@ -26,10 +26,13 @@ const env = { ...process.env,
   HOST: '127.0.0.1', NITRO_HOST: '127.0.0.1',
   DATABASE_URL: 'file:' + join(data, 'test.db').replaceAll('\\', '/'),
   DATA_DIR: data, OWNER_PASSWORD: randomBytes(24).toString('hex'), OWNER_SESSION_SECRET: randomBytes(32).toString('hex'),
+  INKRAIL_R2_PROFILE:'', INKRAIL_R2_ENDPOINT:'', INKRAIL_BAIDU_ADAPTER:'off',
   INKRAIL_DISABLE_BACKGROUND_JOBS: 'false', INKRAIL_DOWNLOAD_WORKERS_ONLY: 'false', INKRAIL_ENABLE_TRANSLATION: 'false', SCRAPER_DNS_ENABLED: 'false'
 }
 delete env.REMOTE_BROWSER_CONTROL
 delete env.NUXT_REMOTE_BROWSER_CONTROL
+delete env.NITRO_AUTH_BYPASS
+delete env.NUXT_AUTH_BYPASS
 const socket = createServer()
 socket.listen(0, '127.0.0.1')
 await once(socket, 'listening')
@@ -39,13 +42,13 @@ const origin = 'http://127.0.0.1:' + env.PORT
 const path = '/api/sources/' + id + '/browser'
 let headers, server
 const large=randomBytes(3*1024*1024+313)
-async function launch() {
+async function prepare() {
   await writeFile(join(data,'test.db'), '', { flag:'wx' })
   execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'db', 'push', '--skip-generate'], { env, windowsHide:true, encoding:'utf8', stdio:'pipe' })
   const registry = await manager.load()
   const dir=join(manager.root,'packages',id)
   await mkdir(dir,{recursive:true})
-  const manifest=manifestSchema.parse({id,name:'SimpCity',protocol:1,version:'1.8.0',entry:'index.mjs',
+  const manifest=manifestSchema.parse({id,name:'Demo Forum',protocol:1,version:'1.8.0',entry:'index.mjs',
     language:'en',sourceLanguage:'en',baseUrl:'https://forum.example',mediaType:'FORUM',contentRating:'ADULT',icon:'SC',filters:[],settings:[],capabilities:['threads','browser']})
   registry.installed[id]={manifest,directory:id,publisher:'3'.repeat(64),repositoryName:'Test',enabled:true,config:{}}
   registry.owners[id]=registry.installed[id].publisher
@@ -74,6 +77,10 @@ async function launch() {
     }
   }finally{await db.$disconnect()}
   await manager.save(registry)
+}
+async function launch(open) {
+  env.AUTH_BYPASS = String(open)
+  env.INKRAIL_DISABLE_BACKGROUND_JOBS = String(!open)
   server = spawn(process.execPath, [entry], { env, stdio:['ignore','inherit','inherit'], windowsHide:true })
   for (let i = 0; i < 100; i++) {
     if (server.exitCode !== null) throw Error('Server stopped')
@@ -82,13 +89,83 @@ async function launch() {
     } catch {}
     await delay(250)
   }
-  const login = await fetch(origin+'/api/auth/login', {method:'POST', headers:{'content-type':'application/json',origin}, body:JSON.stringify({password:env.OWNER_PASSWORD})})
-  assert.equal(login.status, 200)
-  headers = { 'content-type':'application/json', origin, 'x-inkrail-view':'1', cookie:login.headers.getSetCookie()[0].split(';')[0] }
+  headers = { 'content-type':'application/json', origin, 'x-inkrail-view':'1' }
+  if(!open) {
+    const login = await fetch(origin+'/api/auth/login', {method:'POST', headers, body:JSON.stringify({password:env.OWNER_PASSWORD})})
+    assert.equal(login.status, 200)
+    headers.cookie=login.headers.getSetCookie()[0].split(';')[0]
+  }
+  const session=await fetch(origin+'/api/auth/me',{headers})
+  assert.deepEqual(await session.json(),{owner:true,authBypass:open})
 }
 
 const archive='/api/extensions/'+id+'/archives'
 const send=(path,body)=>fetch(origin+path,{method:'POST',headers,body:JSON.stringify(body)})
+async function checkForumAccess(open) {
+  const api='/api/extensions/'+id
+  const post=(path,body,extra={})=>fetch(origin+path,{method:'POST',headers:{'content-type':'application/json',origin,...extra},body:JSON.stringify(body)})
+  const watched={action:'watched'}
+  const thread={action:'thread',id:'17',page:1}
+  const owner=await (await send(api+'/threads',thread)).json()
+  const video=owner.thread.posts[0].parts[1]
+  assert.ok(video.saveId && owner.collection)
+  const media=origin+api+'/media/'+video.token
+  const playback={token:video.token}
+  assert.equal((await post('/api/internal/source',{})).status,401)
+  assert.equal((await post(api+'/threads',watched,{origin:'https://other.invalid'})).status,403)
+  assert.equal((await post(api+'/playback',playback,{origin:'https://other.invalid'})).status,403)
+  const save={action:'save',thread:'17',refs:[video.saveId]}
+  assert.equal((await post(archive,save,{origin:'https://other.invalid'})).status,403)
+  assert.equal((await post('/api/archives',{url:'https://filester.me/d/demo123'},{origin:'https://other.invalid'})).status,403)
+  assert.equal((await fetch(origin+'/api/extensions?source='+id)).status,open?200:401)
+  if(!open) {
+    for(const action of [{action:'check'},{action:'disconnect'},{action:'connect',username:'fixture',password:'sample'}])
+      assert.equal((await post(api+'/threads',action)).status,401)
+    assert.equal((await post('/api/extensions/repositories',{})).status,401)
+    assert.equal((await fetch(origin+'/api/auth/me',{headers:{cookie:'inkrail_device='+'a'.repeat(64)}})).status,401)
+    assert.equal((await send(archive,{action:'status',thread:'17'})).status,200)
+    assert.equal((await post(archive,save)).status,401)
+    assert.equal((await post(archive,{action:'status',thread:'17'})).status,401)
+    assert.equal((await post('/api/archives',{url:'https://filester.me/d/demo123'})).status,401)
+    assert.equal((await fetch(origin+'/api/archives?view=collection')).status,401)
+    assert.equal((await post(api+'/threads?authBypass=true',watched)).status,401)
+    assert.equal((await post(api+'/threads',thread,{cookie:'inkrail_session=expired'})).status,401)
+    assert.equal((await post(api+'/playback',playback)).status,401)
+    assert.equal((await fetch(media)).status,401)
+    assert.equal((await fetch(media,{method:'HEAD'})).status,401)
+    return
+  }
+  assert.equal((await post(api+'/threads',{action:'check'})).status,200)
+  for(const path of ['/api/archives?view=collection','/api/browser/sessions','/api/browse'])
+    assert.equal((await (await fetch(origin+path)).json()).owner,true,path)
+  const list=await post(api+'/threads',watched)
+  assert.equal(list.status,200)
+  assert.equal(list.headers.get('cache-control'),'private, no-store')
+  assert.equal((await list.json()).rows[0].id,'17')
+  const search=await post(api+'/threads',{action:'search',query:'coast',titlesOnly:true},{cookie:'inkrail_session=expired'})
+  assert.equal((await search.json()).rows[0].id,'17')
+  const passwordless=await (await post(api+'/threads',thread)).json()
+  assert.equal(passwordless.collection.count,0)
+  const direct=[passwordless.thread.posts[0].parts[1],...passwordless.thread.posts[1].parts.slice(1)]
+  assert.deepEqual([...new Set(direct.map(part=>part.kind))],['video','image','archive','audio'])
+  assert.ok(direct.every(part=>part.saveId))
+  const hosts=passwordless.thread.posts[0].parts[3].children.filter(part=>part.kind==='share')
+  assert.deepEqual(hosts.map(part=>part.service),['Filester','Pixeldrain','Gofile','Bunkr'])
+  for(const share of hosts) {
+    assert.equal(share.downloadable,true)
+    const {preview}=await (await post(api+'/threads',{action:'preview',token:share.token})).json()
+    assert.equal(preview[0].kind,'video')
+    assert.ok(preview.every(part=>part.saveId))
+  }
+  assert.equal((await post(archive,{...save,thread:'79'})).status,409)
+  assert.equal((await post(archive,{...save,refs:[direct[0].saveId,video.token]})).status,409)
+  assert.equal((await post(archive,{...save,refs:['https://bad.example/clip.mp4']})).status,400)
+  assert.equal((await post('/api/archives',{url:'https://filester.me/d/demo123'},{'content-type':'text/plain'})).status,415)
+  assert.equal((await fetch(media,{method:'HEAD'})).status,200)
+  assert.equal((await fetch(media,{headers:{range:'bytes=0-7'}})).status,206)
+  const {ticket}=await (await post(api+'/playback',playback)).json()
+  assert.equal((await fetch(origin+'/forum-stream/'+ticket,{headers:{range:'bytes=0-7'}})).status,206)
+}
 const waitCount=async n=>{
   for(let i=0;i<95;i++){
     const check=await send(archive,{action:'status',thread:'17'})
@@ -101,12 +178,19 @@ const waitCount=async n=>{
   throw Error('Archive jobs did not reach '+n+' saved items')
 }
 try {
-  await launch()
-  assert.equal((await fetch(origin+archive,{method:'POST',headers:{'content-type':'application/json',origin},body:'{}'})).status,401)
+  await prepare()
+  await launch(false)
+  await checkForumAccess(false)
+  server.kill()
+  await once(server,'exit')
+  await launch(true)
+  await checkForumAccess(true)
+  console.log('Forum reader, preview, media and playback passed in locked and open modes')
+  assert.equal((await fetch(origin+archive,{method:'POST',headers:{'content-type':'application/json',origin},body:'{}'})).status,400)
   assert.equal((await send(archive,{action:'save',thread:'17',refs:['https://bad.example']})).status,400)
   const removalUrl = origin + '/api/archives/thread-file'
   const requestDeletion = (auth, body={})=>fetch(removalUrl,{method:'DELETE',headers:auth,body:JSON.stringify(body)})
-  assert.equal((await requestDeletion({'content-type':'application/json',origin})).status,401)
+  assert.equal((await requestDeletion({'content-type':'application/json',origin})).status,400)
   assert.equal((await requestDeletion({...headers,origin:'https://other.invalid'})).status,403)
   assert.equal((await requestDeletion(headers,{path:'any-file.mp4'})).status,400)
   const mediaApi='/api/extensions/'+id
@@ -129,19 +213,29 @@ try {
       page.on('pageerror',e=>{console.error('Browser error',new URL(page.url()).pathname,e.message);errors.push(e.name)})
       page.on('requestfailed',r=>{if(r.url().includes('/_nuxt/builds/'))console.log('Interrupted build metadata request',r.failure()?.errorText)})
       page.on('response',r=>{if(r.status()>=500)console.log('HTTP',r.status(),new URL(r.url()).pathname)})
-      await page.context().addCookies([{name:headers.cookie.split('=')[0],value:headers.cookie.slice(headers.cookie.indexOf('=')+1),url:origin}])
       await page.route('**/*',r=>[origin+'/','blob:'+origin+'/'].some(prefix=>r.request().url().startsWith(prefix))?r.continue():r.abort())
       const snap=async name=>{
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
         if(engine===webkit && process.env.INKRAIL_SHOTS)await page.screenshot({path:process.env.INKRAIL_SHOTS+'-'+name+'.png',animations:'disabled'})
       }
-      await page.goto(origin+route)
+      let watchedAttempts=0
+      await page.route('**/api/extensions/'+id+'/threads',r=>{
+        if(r.request().postDataJSON()?.action==='watched' && ++watchedAttempts===1)
+          return r.fulfill({json:{status:'unavailable'}})
+        return r.fallback()
+      })
+      await page.goto(origin+'/login?returnTo='+encodeURIComponent('/sources/'+id))
+      await page.waitForURL(origin+'/sources/'+id)
       await page.getByRole('button',{name:'Show adult sources',exact:true}).tap()
-      if(!page.url().includes('#thread-'))await page.goto(origin+route)
+      await page.locator('button.thread').first().tap()
+      assert.equal(watchedAttempts,2)
       const first=page.locator('#forum-post-313')
       const second=page.locator('#forum-post-314')
       await first.locator('.share').first().waitFor()
       await first.locator('.poster img').first().waitFor()
+      assert.equal(await page.getByText('Unlock Inkrail',{exact:true}).count(),0)
+      assert.equal((await page.context().cookies()).some(c=>c.name==='inkrail_session'),false)
+      assert.equal(await first.locator('.share .art').count(),0)
       const gap=await first.locator('.share').evaluateAll(rows=>rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().bottom)
       assert.ok(gap<=18,'Provider spacing '+gap)
       assert.equal(await first.locator('.share').count(),4)
@@ -264,7 +358,7 @@ try {
         await cards.first().getByText('Thread',{exact:true}).waitFor()
         assert.equal(await hint.count(),0)
         assert.equal(await cards.count(),3)
-        await cards.first().getByText('SimpCity',{exact:true}).waitFor()
+        await cards.first().getByText('Demo Forum',{exact:true}).waitFor()
         await cards.first().getByText(/6 files/).waitFor()
         assert.equal(await page.locator('.library-shelf-strip').getByText('ZIP Library').count(),0)
         assert.ok(!((await cards.first().innerText()).includes('Unknown creator')))
@@ -322,7 +416,7 @@ try {
         assert.equal(await page.locator('.shelf-book').count(),3)
         assert.equal(await page.getByText('Sounds of the morning').count(),0)
         assert.equal((await (await send(archive,{action:'status',thread:'78'})).json()).collection.count,0)
-        await page.locator('.shelf-book').filter({hasText:'SimpCity'}).first().locator('.book-link').tap()
+        await page.locator('.shelf-book').filter({hasText:'Demo Forum'}).first().locator('.book-link').tap()
         await trash.first().waitFor()
         const allTiles=page.locator('#gallery-page-previews article')
         const videoLink=await page.getByRole('link',{name:'Download original file'}).first().getAttribute('href')
@@ -368,6 +462,65 @@ try {
     const [exit]=await once(child,'exit')
     assert.equal(exit,0,'Library display regression')
   }
+  // Use the real worker and a disposable ZIP, without changing the owner shelf tests above.
+  const browser=await webkit.launch()
+  try {
+    const page=await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true,serviceWorkers:'block'})
+    page.setDefaultTimeout(15000)
+    await page.route('**/*',r=>[origin+'/','blob:'+origin+'/'].some(prefix=>r.request().url().startsWith(prefix))?r.continue():r.abort())
+    await page.goto(origin+'/sources/'+id)
+    await page.getByRole('button',{name:'Show adult sources',exact:true}).tap()
+    await page.goto(origin+'/sources/'+id+'#thread-79-1')
+    const pack=page.locator('#forum-post-73 [data-provider="Filester"]')
+    await pack.getByRole('button',{name:'Play or browse Filester'}).tap()
+    const request=page.waitForResponse(r=>r.url()===origin+archive && r.request().postDataJSON().action==='save')
+    const download=pack.getByRole('button',{name:'Save archive to Archive Collection'})
+    assert.equal((await download.innerText()).trim(),'Download')
+    assert.ok(await download.evaluate(el=>el.getBoundingClientRect().right<=innerWidth && el.clientHeight>=44))
+    await download.tap()
+    const saved=await request
+    assert.equal(saved.status(),200)
+    assert.equal((await saved.json()).added,1)
+    await pack.getByRole('link',{name:'Open saved thread in library'}).waitFor({timeout:40000})
+    assert.equal((await page.context().cookies()).some(c=>c.name==='inkrail_session'),false)
+    const api=async (path,data)=>{
+      const result=await page.request.post(origin+path,{data})
+      assert.equal(result.status(),200)
+      return result.json()
+    }
+    const {thread,collection}=await api(mediaApi+'/threads',{action:'thread',id:'79',page:1})
+    assert.equal(collection.count,3)
+    const refs=[]
+    for(const part of thread.posts[0].parts){
+      if(part.kind!=='share')refs.push(part.saveId)
+      else {
+        const {preview}=await api(mediaApi+'/threads',{action:'preview',token:part.token})
+        refs.push(...preview.map(item=>item.saveId))
+      }
+    }
+    const body={action:'save',thread:'79',refs}
+    assert.equal((await api(archive,body)).added,5)
+    assert.equal((await api(archive,body)).added,0)
+    let status
+    for(let i=0;i<95;i++) {
+      status=(await api(archive,{action:'status',thread:'79'})).collection
+      if(Object.values(status.items).filter(item=>item.state==='saved').length===6)break
+      await delay(450)
+    }
+    // Three mirrors serve the same MP4. The ZIP contributes three members.
+    assert.equal(Object.values(status.items).filter(item=>item.state==='saved').length,6)
+    assert.equal(status.count,6)
+    const list=await (await page.request.get(origin+'/api/archives?view=collection')).json()
+    const group=list.jobs.filter(job=>job.slug===status.slug)
+    assert.equal(list.owner,true)
+    assert.equal(group.length,6)
+    assert.ok(group.every(job=>job.status==='COMPLETED' && job.thread.number===1 && !job.payload))
+    await page.goto(origin+'/manga/'+status.slug)
+    const link=await page.getByRole('link',{name:'Download original archive',exact:true}).first().getAttribute('href')
+    const original=await fetch(origin+link,{headers:{range:'bytes=0-1'}})
+    assert.equal(Buffer.from(await original.arrayBuffer()).toString('ascii'),'PK')
+    console.log('Passwordless owner saved a Filester ZIP, three other hosts, an image and audio, indexed 6 unique items and retrieved the ZIP')
+  }finally{await browser.close()}
 } finally {
   if(server && server.exitCode===null){server.kill();await once(server,'exit')}
   manager.close()

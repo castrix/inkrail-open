@@ -13,7 +13,7 @@
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
     "worker": "node --env-file=.env --import tsx workers/worker.ts",
-    "test": "vitest run && node --test tests/extensions.test.mjs tests/dns.test.mjs scripts/database-check.test.mjs scripts/launcher/config.test.mjs scripts/launcher/configure.test.mjs scripts/launcher/prepare.test.mjs scripts/launcher/status-summary.test.mjs",
+    "test": "vitest run && node --test tests/extensions.test.mjs tests/dns.test.mjs scripts/database-check.test.mjs scripts/launcher/config.test.mjs scripts/launcher/configure.test.mjs scripts/launcher/prepare.test.mjs scripts/launcher/status-summary.test.mjs && npm run test:review",
     "test:watch": "vitest",
     "test:manga-sync": "node --import tsx --test tests/manga-sync.mjs",
     "test:libraries": "node --import tsx --test tests/library-lifecycle.mjs",
@@ -36,10 +36,13 @@
     "build:baidu": "node scripts/build-baidu.mjs",
     "r2:sync": "node --env-file=.env --import tsx scripts/r2-sync.ts",
     "r2:verify": "node --env-file=.env --import tsx scripts/r2-verify.ts",
+    "dictionary:review": "node --env-file=.env --import tsx scripts/review-character-names.ts --inline",
+    "test:review": "node --import tsx --test tests/name-review.mjs tests/translation-classification.mjs",
     "test:epub": "node --import tsx --test tests/epub-exports.mjs",
     "test:https": "node tests/ip-https.mjs",
     "test:cloud": "node --import tsx --test --test-concurrency=1 tests/r2-cloud-bin-chapters.test.mjs tests/r2-delete-lifecycle.mjs",
     "test:forum": "node --import tsx --test tests/forum-archive.mjs",
+    "test:forum:browser": "node --import tsx tests/forum-archive.browser.mjs",
     "test:verification": "node --test tests/verification-view.test.mjs && node tests/verification-integration.mjs"
   },
   "dependencies": {
@@ -74,7 +77,7 @@
     "vitest": "^4.1.12",
     "vue-tsc": "^3.3.11"
   },
-  "version": "2.0.1",
+  "version": "2.1.0",
   "license": "MIT",
   "engines": {
     "node": ">=24"

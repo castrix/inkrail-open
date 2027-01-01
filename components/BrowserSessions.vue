@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { forumIssueLabel, imageIssueLabel, statusLabels, type BrowserSession, type SessionSettings, type SessionSource } from '~/shared/utils/browser-sessions'
+import { type AccountStep, accountHints, forumIssueLabel, imageIssueLabel, statusLabels, type BrowserSession, type SessionSettings, type SessionSource } from '~/shared/utils/browser-sessions'
 
 const props = defineProps<{ site?: string }>()
 const { device, chooseDevice } = useGoonboxImages()
@@ -17,6 +17,8 @@ const sources = computed<SessionSource[]>(() => {
 })
 const states = ref<Record<string, BrowserSession>>({})
 function mediaGuidance(source: SessionSource) {
+  const step:AccountStep|undefined=states.value[source.id]?.accountStep
+  if (step) return accountHints[step]
   const forum: BrowserSession['forumIssue'] = states.value[source.id]?.forumIssue
   if (forum && forum !== 'verification' && forum !== 'loading') return forumIssueLabel[forum]
   const issue: BrowserSession['imageIssue'] = states.value[source.id]?.imageIssue
@@ -25,6 +27,10 @@ function mediaGuidance(source: SessionSource) {
 const sessionLabel = (source: SessionSource) => {
   const status: BrowserSession['status'] = states.value[source.id]?.status ?? 'CLOSED'
   const forum: BrowserSession['forumIssue'] = states.value[source.id]?.forumIssue
+  const step:AccountStep|undefined=states.value[source.id]?.accountStep
+  if (step==='signed_in') return 'Signed in'
+  if (step==='loading') return 'Loading…'
+  if (step && step!=='verification' && step!=='unavailable') return 'Sign in'
   if (forum === 'signed_out') return 'Sign in'
   if (forum === 'two_step') return 'Two-step'
   if (forum === 'loading') return 'Loading…'
@@ -53,14 +59,23 @@ const viewDialog = useTemplateRef('viewDialog')
 const selectedImage=ref<{parent:string;name:string;token:string}>()
 const viewer = computed(() => data.value?.canControl && sources.value.find((s: SessionSource) => s.id === viewing.value && s.enabled && s.verificationView))
 
+const signInView=ref(false)
+async function openSignIn(pc:boolean) {
+  const id='wtr-lab'
+  if (!data.value?.canControl || work.value[id]) return
+  signInView.value=true
+  if (!pc) viewing.value=id
+  await manage(id,'open',false,pc,true)
+}
 function viewBrowser(id: string) {
+  signInView.value=!!states.value[id]?.accountStep
   if (!data.value?.canControl || work.value[id] && (work.value[id] !== 'status' || !active(id))) return
   viewing.value = id
   if (!active(id)) void manage(id, 'open')
 }
 async function showOnPc(id:string) {
   if (!data.value?.canControl || id !== viewing.value || !active(id) || work.value[id]) return
-  const state=await manage(id,'open',false,true)
+  const state=await manage(id,'open',false,true,signInView.value || !!states.value[id]?.accountStep)
   if (state?.canClose && viewing.value===id) viewing.value=''
 }
 
@@ -131,7 +146,7 @@ async function resumeWaiting(id: string) {
   } finally { delete work.value[id] }
 }
 
-async function manage(id: string, action: 'open' | 'close', acceptImage=false, pc=false) {
+async function manage(id: string, action: 'open' | 'close', acceptImage=false, pc=false, signIn=false) {
   if (!data.value?.canControl || work.value[id]) return
   work.value[id] = action
   delete problems.value[id]
@@ -141,7 +156,7 @@ async function manage(id: string, action: 'open' | 'close', acceptImage=false, p
     if (localView) await nextTick()
     if (localView && viewing.value !== id) return
     const viewport = localView ? viewDialog.value?.viewport() || {width:400,height:640} : undefined
-    const state=await $fetch(sessionPath(id), { method:'POST', body:{ action, viewport, ...(acceptImage && {acceptImage}) }, retry:0 }) as BrowserSession
+    const state=await $fetch(sessionPath(id), { method:'POST', body:{ action, viewport, ...(signIn && {signIn}), ...(acceptImage && {acceptImage}) }, retry:0 }) as BrowserSession
     states.value[id]=state
     return state
   } catch (e: any) {
@@ -198,6 +213,11 @@ async function allowRemote(event: Event) {
             </template>
             <ActionIcon v-else name="lock" class="text-muted" />
           </div>
+          <WtrAccess v-if="site && s.id==='wtr-lab' && s.engine==='Windows WebView2' && data.canControl && s.enabled"
+            :session="states[s.id]" :busy="!!work[s.id] && work[s.id]!=='status'" :refreshing="work[s.id]==='status'"
+            @open="openSignIn" @refresh="check(s,true)" />
+          <NuxtLink v-else-if="!site && s.id==='wtr-lab' && data.owner && s.enabled" class="session-action"
+            :to="{path:'/extension-settings',query:{source:s.id}}"><ActionIcon name="key" /> Sign-in settings</NuxtLink>
           <div v-if="canUseDevice(s)" class="image-destination">
             <span>Open images</span>
             <div role="group" aria-label="Open GoonBox images">
@@ -208,8 +228,10 @@ async function allowRemote(event: Event) {
           <div v-if="data.owner && s.enabled && (!canUseDevice(s) || !device || active(s.id))" class="session-controls" :class="{ interactive: s.verificationView && data.canControl }">
             <button v-if="s.verificationView && data.canControl" class="session-action open-view" aria-haspopup="dialog"
               :disabled="!!work[s.id] && (work[s.id] !== 'status' || !active(s.id))" @click="viewBrowser(s.id)">
-              <ActionIcon name="browser" /> {{ active(s.id) ? 'View here' : 'Verify here' }}
+              <ActionIcon name="browser" /> {{ active(s.id) ? 'View here' : site && s.id==='wtr-lab' && s.waiting ? 'Verify chapter here' : 'Verify here' }}
             </button>
+            <button v-if="data.canControl && active(s.id) && s.engine==='Windows WebView2' && !s.parent" class="session-action"
+              :disabled="!!work[s.id]" @click="manage(s.id,'open',false,true,!!states[s.id]?.accountStep)">Open on PC</button>
             <button v-if="data.canControl && (!active(s.id) || states[s.id]?.canClose)" class="session-action"
               :disabled="!!work[s.id] || states[s.id]?.status === 'OPENING'" @click="manage(s.id, active(s.id) ? 'close' : 'open')">
               <ActionIcon v-if="!s.verificationView" :name="active(s.id) ? 'clear' : 'browser'" />
@@ -259,7 +281,7 @@ async function allowRemote(event: Event) {
       <p v-if="permissionError" role="alert" class="problem">{{ permissionError }}</p>
       <p v-if="error" role="alert" class="problem">Could not refresh. Showing the last session list.</p>
       <BrowserVerificationDialog v-if="viewer" ref="viewDialog" :key="viewer.id" :source="viewer" :session="states[viewer.id]" test-image
-        :busy="work[viewer.id]" :problem="problems[viewer.id]" @close="viewing = ''" @open="manage(viewing, 'open')" @pc="showOnPc(viewing)"
+        :busy="work[viewer.id]" :problem="problems[viewer.id]" @close="viewing = ''" @open="manage(viewing, 'open',false,false,signInView)" @pc="showOnPc(viewing)"
         @check="check(viewer, true)" @finish="finishViewing(viewing,$event)" @switch-browser="chooseDevice(true);finishViewing(viewing)" />
       <ForumLightbox v-if="selectedImage" :source="selectedImage.parent" :photos="[{kind:'image',token:selectedImage.token,label:selectedImage.name}]"
         :index="0" @close="selectedImage=undefined" />
@@ -300,7 +322,7 @@ small { font-size:.8rem; font-weight:400; color:var(--muted); margin-top:2px; }
 .session-waiting { display:flex; align-items:center; justify-content:space-between; gap:0 8px; flex-wrap:wrap; font-size:.8rem; color:var(--muted); border-top:1px solid var(--line); margin:8px 0 -6px; }
 .session-waiting .session-action { color:#80ebc6; }
 .session-waiting svg { fill:currentColor; stroke:none; }
-.session-controls { gap:12px; margin:6px 0 -6px; border-top:1px solid var(--line); }
+.session-controls { flex-wrap:wrap; gap:12px; margin:6px 0 -6px; border-top:1px solid var(--line); }
 .image-destination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; border-top:1px solid var(--line); margin-top:6px; padding-top:8px; font-size:.81rem; }
 .image-destination [role=group] { display:flex; padding:3px; background:var(--bg); border:1px solid var(--line); border-radius:13px; }
 .image-destination button { display:flex; align-items:center; justify-content:center; padding:0 10px; min-height:38px; gap:5px; font-weight:600; border-radius:10px; color:var(--muted); }

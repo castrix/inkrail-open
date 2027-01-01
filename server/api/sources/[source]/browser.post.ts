@@ -3,6 +3,7 @@ import { manageSession } from '../../../services/browser'
 
 const sessionInput = z.object({
   action: z.enum(['open','close','status']).default('open'),
+  signIn:z.literal(true).optional(),
   selection:z.string().regex(/^[a-f0-9]{32}$/).optional(),
   mediaToken:z.string().uuid().optional(),
   acceptImage:z.literal(true).optional(),
@@ -13,5 +14,5 @@ export default defineEventHandler(async event => {
   if (!input.success || (input.data.action==='status' && !input.data.selection))
     throw createError({ statusCode:400, statusMessage:'Invalid session action.' })
   setHeader(event,'cache-control','private, no-store')
-  return manageSession(event, getRouterParam(event,'source')!, input.data.action, input.data.mediaToken, input.data.viewport, input.data.acceptImage, input.data.selection)
+  return manageSession(event, getRouterParam(event,'source')!, input.data.action, input.data.mediaToken, input.data.viewport, input.data.acceptImage, input.data.selection, input.data.signIn)
 })

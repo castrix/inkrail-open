@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/castrix/inkrail-open/releases/download/v2.0.1/InkrailOpen-v2.0.1-windows-x64.zip"><strong>Download v2.0.1 for Windows x64</strong></a><br>
+  <a href="https://github.com/castrix/inkrail-open/releases/download/v2.1.0/InkrailOpen-v2.1.0-windows-x64.zip"><strong>Download v2.1.0 for Windows x64</strong></a><br>
   <a href="docs/README.md">Get started</a> ·
   <a href="https://github.com/castrix/inkrail-sources">Sources</a> ·
   <a href="docs/extensions.md">Source SDK</a>
@@ -30,7 +30,11 @@ Host your library on your computer and open it from a browser on your phone or d
 
 The screenshots use fictional books and original demo artwork. A new installation starts with an empty library. [Install a source](#add-a-source) for the catalogs you want. Forum and Reels views appear with compatible extensions.
 
-## Version 2.0
+## Version 2.1
+
+[Version 2.1.0](docs/releases/v2.1.0.md) adds source-specific download delays, ZIP64 and cloud restore fixes, recovery for skipped translations and improved verification on phones. Install [Fanqie Novel](https://github.com/castrix/inkrail-sources/blob/v1.1.0/packages/fanqie/README.md) from the signed source catalog.
+
+**Hosts with `AUTH_BYPASS=true`** now give full owner access to anyone who can reach the server. Sign-in stays enabled by default. Review [access settings](docs/hosting.md#owner-access) before upgrading.
 
 [Version 2.0.1](docs/releases/v2.0.1.md) prepares Tachiyomi support automatically in the Windows wizard and terminal setup. Choose your repositories and extensions in **Browse**.
 

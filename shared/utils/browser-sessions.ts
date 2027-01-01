@@ -17,7 +17,21 @@ export const imageIssueLabel: Record<ImageIssue,string> = {
   stalled:'Waiting for GoonBox. View here resumes the same tab.',
   rate_limited:'Too many requests', loading:'Loading image…', no_image:'No full image yet', unavailable:'Image unavailable'
 }
+export const accountSteps = ['loading','signed_in','signed_out','email','password','two_step','verification','external','unavailable','invalid_credentials','busy'] as const
+export type AccountStep = typeof accountSteps[number]
+export const accountHints:Record<AccountStep,string> = {
+  loading:'Opening WTR-LAB…', signed_in:'Signed in to WTR-LAB.', signed_out:'Sign in to WTR-LAB to access your account.',
+  email:'Enter your email in Source settings or open the sign-in window on your PC.',
+  password:'Enter your password in Source settings or in the window on your PC.',
+  two_step:'Paste the link from your email in WTR-LAB account settings or in the window on your PC.',
+  verification:'Finish the security check here or on your PC.',
+  external:'Continue with the sign-in provider on your PC.',
+  unavailable:'Could not confirm sign-in. Open WTR-LAB on your PC to check.',
+  invalid_credentials:'Sign-in did not complete. Check the form on your PC.',
+  busy:'A reading or browser action is in progress. Try again shortly.'
+}
 export type BrowserSession = {
+  accountStep?: AccountStep
   status: SessionState, canClose: boolean, checkedAt: number, lastReadyAt: number | null,
   forumIssue?: ForumIssue
   imageIssue?: ImageIssue, imageReady?: boolean, imagePaused?: boolean

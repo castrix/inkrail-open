@@ -376,7 +376,7 @@ export async function processMangaDownloadJob(jobId: string) {
         failed++
         await prisma.mangaPage.update({ where: { id: page.id }, data: { downloadStatus: 'FAILED', error: error instanceof Error ? error.message : String(error) } })
       } finally { outstanding.delete(page) }
-      if (index + 1 < pages.length || isBridgeSource(novel.sourceSite)) await paceDownload(novel.sourceSite, 350)
+      if (index + 1 < pages.length || isBridgeSource(novel.sourceSite)) await paceDownload(novel.sourceSite)
     })
     await prisma.$transaction([
       prisma.scrapeJob.update({ where: { id: job.id, status:'RUNNING' }, data: { status: failed ? 'PARTIAL' : 'COMPLETED', completedAt: new Date(), error: failed ? `${failed} pages failed` : null } }),

@@ -2,6 +2,7 @@ import { Reader } from '@zip.js/zip.js'
 import { baiduClient } from './baidu-client'
 import { BaiduError } from './baidu-transport'
 import { sha } from './cloud-catalog'
+import { MAX_ARCHIVE_IMAGE_BYTES } from '../../shared/utils/reader-media'
 
 // Some Netdisk objects require the account session even for an issued link.
 // Keep that session in the native helper. The browser never receives it.
@@ -15,7 +16,7 @@ export class NetdiskReader extends Reader<string> {
   }
 
   override async readUint8Array(offset: number, length: number): Promise<Uint8Array<ArrayBuffer>> {
-    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || length > 64 * 1024 ** 2) throw new BaiduError('invalid')
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || length > MAX_ARCHIVE_IMAGE_BYTES) throw new BaiduError('invalid')
     const body = new Uint8Array(Math.max(0, Math.min(this.size - offset, length)))
     let next = 0
     const pull = async () => {

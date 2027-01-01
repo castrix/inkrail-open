@@ -1,6 +1,7 @@
 import { baiduImage, baiduPage } from './baidu-stream'
 import { r2Delivery } from './delivery'
 import { imageObjectUrl } from './image-object'
+import { MAX_ARCHIVE_IMAGE_BYTES } from './reader-media'
 
 export function cloudPage(src?: string | null) {
   return baiduPage(src) || (r2Delivery(src) && !!src?.includes('/image?'))
@@ -24,7 +25,7 @@ export async function cloudImage(src: string, signal: AbortSignal) {
     // Native image decoding avoids buffering full Webtoon pages in JS.
     if (!zip) return file.url as string
     const { start, compressedSize, size, contentType, method } = file
-    const limit = 64 * 1024 * 1024
+    const limit = MAX_ARCHIVE_IMAGE_BYTES
     if (![start, compressedSize, size].every(Number.isSafeInteger) || start < 0 || size <= 0 || size > limit ||
         compressedSize <= 0 || compressedSize > limit || ![0, 8].includes(method) ||
         !/^image\/(jpeg|png|gif|webp|avif)$/i.test(contentType)) return localImage(src)

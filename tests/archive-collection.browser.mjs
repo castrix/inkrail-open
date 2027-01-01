@@ -41,7 +41,7 @@ function sampleHistory() {
   const results = [
     { title: 'Coastal field notes.cbz', source: 'Filester', status: 'RUNNING', progress: 19456, total: 51200 },
     { title: 'The last train to Kyoto', source: 'Instagram', kind: 'post', site: 'instagram', slug: 'kyoto' },
-    { title: 'Evening light on the bay', source: 'SimpCity', kind: 'image', thread: { number: 74, path: '/sources/simpcity#thread-123-2-post-999' }, slug: 'light', progress: 630 },
+    { title: 'Evening light on the bay', source: 'Demo Forum', kind: 'image', thread: { number: 74, path: '/sources/forumdemo#thread-123-2-post-999' }, slug: 'light', progress: 630 },
     { title: 'X post · 1845835', source: 'X', site: 'x', kind: 'post', status: 'FAILED', error: 'This post requires sign-in.' },
     { title: 'Sunday piano session.mp3', source: 'media.example.org', kind: 'audio', slug: 'piano', progress: 3900 },
     { title: 'Seaside sketches.zip', source: 'files.example.org', status: 'CANCELED' },
@@ -55,7 +55,7 @@ function sampleHistory() {
 }
 
 test('Archive Collection import, owner sessions and download history', { timeout: 180_000 }, async t => {
-  const { origin, password } = await binServer(t, build)
+  const { origin } = await binServer(t, build)
   const chromiumBrowser = await chromium.launch()
   t.after(() => chromiumBrowser.close())
   const page = await chromiumBrowser.newPage({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' })
@@ -72,9 +72,7 @@ test('Archive Collection import, owner sessions and download history', { timeout
   }
   const status = (site = 'x') => cookies({ action: 'status', site })
   await page.goto(origin + '/sources/archive')
-  await page.getByRole('link', { name: 'Owner sign-in', exact: true }).waitFor()
-  await cookies({ action: 'import', site: 'x', cookies: sample('x.com') }, 401)
-  assert.ok((await page.request.post(origin + '/api/auth/login', { data: { password } })).ok())
+  await button(page, 'Source settings · Session cookies').waitFor()
   await cookies({ action: 'import', site: 'x', cookies: sample('x.com') }, 403, 'https://elsewhere.invalid')
   await cookies({ action: 'import', site: 'x' }, 400)
   await cookies({ action: 'import', site: 'x', cookies: 'fixture-only' }, 400)
@@ -143,6 +141,15 @@ test('Archive Collection import, owner sessions and download history', { timeout
   await page.getByText('No downloads yet').waitFor()
   await shot(page, 'empty')
   const field = page.getByRole('textbox', { name: 'Post or archive URL' })
+  await field.fill('https://www.filester.me/d/weekend-123?utm=fixture-only')
+  await button(page, 'Download').click()
+  await page.getByText('Download queued.', { exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Filester · weekend-123' }).waitFor()
+  const collection = await (await page.request.get(origin+'/api/archives?view=collection')).json()
+  assert.equal(collection.owner,true)
+  assert.ok(collection.jobs.some(job => job.source==='Filester' && job.status==='PENDING'))
+  assert.ok(!JSON.stringify(collection).includes('fixture-only'))
+  assert.equal((await page.context().cookies()).some(c=>c.name==='inkrail_session'),false)
   await field.fill('https://invalid.example/not-supported')
   await button(page, 'Download').click()
   await page.locator('#archive-error').waitFor()
@@ -229,7 +236,7 @@ test('Archive Collection import, owner sessions and download history', { timeout
     await toggle.uncheck()
     await button(preview, 'Clear link').click()
     assert.equal(await section.getByRole('article').count(), 8)
-    assert.equal(await section.getByRole('link', { name: 'Open SimpCity post 74' }).getAttribute('href'), '/sources/simpcity#thread-123-2-post-999')
+    assert.equal(await section.getByRole('link', { name: 'Open Demo Forum post 74' }).getAttribute('href'), '/sources/forumdemo#thread-123-2-post-999')
     assert.equal(await section.getByRole('link', { name: 'View thread in library' }).getAttribute('href'), '/manga/light')
     assert.equal(await section.getByRole('link', { name: 'Read' }).first().getAttribute('href'), '/manga/kyoto/read')
     assert.equal(await preview.getByRole('link', { name: 'Open ZIP Library' }).getAttribute('href'), '/library?library=demo')

@@ -56,6 +56,7 @@ async function apply(action: string) {
       <p v-if="problem" role="alert" class="mt-3 text-sm text-[#ffaca4]">{{ problem }}</p>
       <p v-if="notice" role="status" class="mt-3 text-sm text-gold">{{ notice }}</p>
       <ForumAccess v-if="item.enabled && item.manifest.capabilities.includes('threads')" :key="source + item.settings?.browserEngine" :manifest="item.manifest" />
+      <BrowserSessions v-if="source==='wtr-lab' && item.enabled && item.manifest.capabilities.includes('browser')" :key="source+item.settings?.browserEngine" :site="source" />
       <form v-if="item.manifest.settings.length" class="my-5 grid gap-4" @submit.prevent="apply('configure')">
         <label v-for="field in item.manifest.settings" :key="field.key" class="grid min-w-0 gap-2 text-sm">{{ field.label }}
           <select v-if="field.type === 'select'" v-model="settings[field.key]" class="field min-w-0"><option v-for="option in field.options" :key="option">{{ option }}</option></select>
@@ -63,6 +64,12 @@ async function apply(action: string) {
             :disabled="busy" spellcheck="false" autocapitalize="none" />
           <small v-if="field.key === 'browserEngine' && item.manifest.mediaType === 'FORUM'" class="text-muted">
             Switching browsers keeps each forum profile separate.
+          </small>
+          <small v-if="field.key==='browserEngine' && item.manifest.mediaType==='NOVEL'" class="text-muted">
+            Each browser keeps a separate sign-in.
+            <span v-if="source==='twkan' || source==='wtr-lab'">
+              On Windows x64, <a class="text-gold underline" href="https://github.com/castrix/inkrail-sources/tree/main/src/windows" target="_blank" rel="noopener noreferrer">install the WebView2 helper</a> before switching from Chromium.
+            </span>
           </small>
           <small v-if="field.key==='imageBrowser'" class="text-muted">
             {{ settings[field.key]==='Windows WebView2' ? 'Opens full-size photos with the Windows viewer on this PC.' : 'Uses the forum browser engine with a separate image profile.' }}
@@ -80,7 +87,7 @@ async function apply(action: string) {
         <button class="btn btn-quiet text-[#ffaca4]" :disabled="busy" @click="confirmRemove = true">Uninstall</button>
       </div>
     </article>
-    <BrowserSessions v-if="item?.enabled && item.manifest.capabilities.includes('browser')" :key="source" :site="source" />
+    <BrowserSessions v-if="source!=='wtr-lab' && item?.enabled && item.manifest.capabilities.includes('browser')" :key="source" :site="source" />
     <AppDialog v-if="confirmRemove" title="Uninstall source?" @close="!busy && (confirmRemove = false)">
       <p>Downloads and reading progress stay on this computer. You can reinstall the source from Browse.</p>
       <div class="mt-5 flex justify-end gap-2">

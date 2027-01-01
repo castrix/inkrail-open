@@ -9,6 +9,7 @@ const props = defineProps<{ item: ForumMedia; tile?:boolean; autoplay?:boolean; 
 const reader = inject(forumReader)!
 const archive=inject(forumArchiveKey)!
 const archiveCaption=computed(()=>{
+  if(!props.item.saveId)return 'Archive'
   const state=archive.state(props.item)?.state
   if(state==='saved')return 'In library'
   if(state==='running')return 'Downloading'
@@ -101,7 +102,7 @@ function pauseOthers() {
     <span class="pack-icon"><ActionIcon name="folder" /></span>
     <span class="description"><strong>{{ /^https?:/.test(item.label) ? 'Media archive' : item.label }}</strong>
       <small>{{ item.bytes ? (item.bytes/1048576).toFixed(1)+' MB · ' : '' }}{{ archiveCaption }}</small></span>
-    <ForumArchiveButton :item="item" />
+    <ForumArchiveButton :item="item" caption="Download" />
     <a v-if="item.href" :href="item.href" aria-label="Open original archive" target="_blank" rel="noopener noreferrer nofollow"><ActionIcon name="external" /></a>
   </span>
   <span v-else-if="item.kind==='image'" class="forum-photo" :class="{tile}">

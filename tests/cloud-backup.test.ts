@@ -2,8 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { execFileSync } from 'node:child_process'
 import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { dirname, join, relative, sep } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { type DatabaseSync } from 'node:sqlite'
 import { baiduSettings } from '../server/services/baidu-sync'
 import { r2Database } from '../server/services/r2-state'
@@ -14,6 +14,7 @@ import { backupAllowed, hostWriter, mounted, registerWriter, setupDb, setupStatu
 import { inspectBackup, publishIndex, runSetup } from '../server/services/cloud-backup'
 import { sampleLibrary } from './fixtures/cloud-library'
 import { setArchiveBackupExcluded } from '../server/services/archive-backup-policy'
+import { novelDirectory } from '../server/services/storage'
 
 vi.mock('../server/lib/prisma', () => ({ default: { scrapeJob: { findMany: async () => [] } } }))
 let root: string, template: string, dir: string, state: DatabaseSync
@@ -85,6 +86,62 @@ it.each(['r2','baidu'] as const)('restores %s metadata first and can download a 
     expect(copy.titles[0]?.titleOriginal).toBe(catalog.titles[0]!.titleOriginal)
     expect(JSON.stringify(copy)).not.toContain('host-')
   } finally { app.close() }
+})
+
+it.each(['r2','baidu'] as const)('preserves saved and downloaded Reels in a mixed %s backup', async provider => {
+  const { remote, catalog, files, replace } = await cloud(provider)
+  const creator = { ...catalog.titles[0]!, id: 'creator', slug: 'reels-test-river', sourceSite: 'test',
+    sourceNovelId: 'river', mediaType: 'REELS' as const, titleOriginal: '@river' }
+  catalog.titles.push(creator)
+  catalog.listings.push({ id: 'saved', novelId: creator.id, libraryId: 'private', addedAt: catalog.savedAt })
+  const folder = relative(dir, novelDirectory(creator)).split(sep).join('/')
+  const video = folder + '/pages/000002.mp4'
+  const addFile = (path: string, body: string, embed = false) => {
+    const bytes = Buffer.from(body)
+    files.set(path, bytes)
+    const hash = createHash(provider === 'r2' ? 'md5' : 'sha256').update(bytes).digest('hex')
+    catalog.files.push({ path, hash, bytes: bytes.length, ...(embed ? { metadata: body } : {}) })
+  }
+  for (const position of [1, 2]) {
+    const id = 'clip-' + position
+    catalog.pages.push({ id, novelId: creator.id, sourcePageId: id, sourceUrl: '', position,
+      imagePath: position === 2 ? { path: video } : null, downloadedAt: position === 2 ? catalog.savedAt : null })
+    addFile(folder + '/reels/' + String(position).padStart(6, '0') + '.json', JSON.stringify({ id, username: 'river', tags: ['Travel'] }), true)
+  }
+  addFile(video, 'video bytes')
+  const data = await packCatalog(catalog)
+  replace({ data, revision: sha(data) })
+  const info = await inspectBackup(state, remote)
+  expect(info.summary).toMatchObject({ titles: 2, novels: 1, reels: 1, manga: 0 })
+  await runSetup(state, remote, 'stream', task, info.revision)
+  expect(remote.read).not.toHaveBeenCalled()
+  for (const file of catalog.files.filter(f => f.metadata)) {
+    expect(await readFile(join(dir, file.path), 'utf8')).toBe(file.metadata)
+  }
+  const app = openLibrary()
+  try {
+    expect(app.prepare('SELECT downloadStatus FROM MangaPage ORDER BY position').all())
+      .toEqual([{ downloadStatus: 'NOT_DOWNLOADED' }, { downloadStatus: 'COMPLETED' }])
+  } finally { app.close() }
+  await runSetup(state, remote, 'download', task, info.revision)
+  expect(await readFile(join(dir, video))).toEqual(files.get(video))
+  const copy = await catalogFromLibrary(provider, randomUUID(), catalog.files.map(({ metadata, ...file }) => file))
+  expect(copy.files).toEqual(catalog.files)
+  expect(copy.pages).toEqual(catalog.pages)
+  expect(copy.titles.find(t => t.id === creator.id)?.mediaType).toBe('REELS')
+  expect(copy.listings.find(l => l.novelId === creator.id)?.libraryId).toBe('private')
+})
+
+it('only embeds numbered clip metadata with matching content and size', () => {
+  const { catalog } = sampleLibrary('baidu')
+  const metadata = '{"id":"clip"}'
+  const clip = { path: 'library/creator/reels/000001.json', metadata, bytes: Buffer.byteLength(metadata), hash: sha(metadata) }
+  const check = (file: typeof clip) => validateCatalog({ ...catalog, files: [...catalog.files, file] }, 'baidu')
+  expect(() => check(clip)).not.toThrow()
+  expect(() => check({ ...clip, path: 'library/creator/reels/settings.json' })).toThrow(BackupError)
+  expect(() => check({ ...clip, path: 'library/creator/pages/000001.json' })).toThrow(BackupError)
+  expect(() => check({ ...clip, metadata: '{"id":"fake"}' })).toThrow(BackupError)
+  expect(() => check({ ...clip, bytes: clip.bytes + 1 })).toThrow(BackupError)
 })
 
 it('keeps cloud reading on after a failed transfer, reusing already verified files on resume', async () => {
@@ -206,6 +263,7 @@ it('rejects path escapes, aliases, unknown fields, malformed indexes and the wro
   const { catalog, item } = await cloud()
   for (const p of ['../files','C:/temp/file','library/x/../settings','library/x/.env','library/x:a','library/PRN.txt','torrents/not-a-hash/a','archives/f/a','archives/a\\b']) expect(portablePath(p)).toBe(false)
   expect(() => validateCatalog({ ...catalog, secret:'bad' },'r2')).toThrow(BackupError)
+  expect(() => validateCatalog({ ...catalog, titles: [{ ...catalog.titles[0], mediaType:'UNKNOWN' }] },'r2')).toThrow(BackupError)
   expect(() => validateCatalog({ ...catalog, files:[...catalog.files, { ...catalog.files[0], path:catalog.files[0]!.path.toUpperCase().replace('LIBRARY','library') }] },'r2')).toThrow(BackupError)
   await expect(unpackCatalog(item.data, 'baidu')).rejects.toMatchObject({ code:'invalid' })
   await expect(unpackCatalog(item.data.subarray(0,12), 'r2')).rejects.toMatchObject({ code:'invalid' })

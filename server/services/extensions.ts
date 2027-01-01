@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { availableParallelism } from 'node:os'
-import { chapterIntervalMs, paceChapterStart } from './download-settings'
+import { chapterIntervalMs, getDownloadSettings, paceChapterStart } from './download-settings'
 import { ExtensionManager } from '../../extensions/runtime.mjs'
 import { dataRoot } from './storage'
 import { nativeOrigin, nativeSources } from './source-origin'
@@ -26,7 +26,9 @@ export async function sourceAttribution(id: string) {
 }
 async function coreCall(method: string, params: any): Promise<any> {
   // The host may have a queued chapter per worker, in addition to the RPC.
-  const queueTime = method === 'chapter' ? chapterIntervalMs * availableParallelism() : 0
+  const paced = method==='chapter' || (method==='threads' || method==='reels') && params.params?.purpose==='download'
+  const delay = paced ? (await getDownloadSettings(params.source)).delayMs ?? (method==='chapter'?chapterIntervalMs:0) : 0
+  const queueTime = Math.min(2_000_000_000,Math.max(delay,method==='chapter'?chapterIntervalMs:0)*availableParallelism())
   const binary = method === 'asset' && !isBridgeSource(params.source)
   const response = await fetch(`${process.env.INKRAIL_CORE_URL}/api/internal/source`, {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-inkrail-worker': process.env.INKRAIL_WORKER_TOKEN || '',
@@ -48,6 +50,11 @@ export async function invokeSource(source: string, method: string, params: any =
   if (process.env.INKRAIL_CORE_URL) return coreCall(method, { source, params })
   try {
     if (method === 'chapter') await paceChapterStart(source)
+    if ((method==='threads' || method==='reels') && params?.purpose==='download') {
+      await paceChapterStart(source,0)
+      const {purpose:_,...request}=params
+      params=request
+    }
     return isBridgeSource(source) ? await invokeTachi(source, method, params) : await extensionManager().invoke(source, method, params)
   } catch (error: any) {
     if (error.code === 'WAITING_FOR_ACCESS' || error.message === 'WAITING_FOR_ACCESS') {

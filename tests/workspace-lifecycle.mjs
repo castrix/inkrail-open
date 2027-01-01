@@ -62,7 +62,7 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
   const port = await freePort()
   const password = randomBytes(25).toString('hex')
   const env = { ...process.env, DATA_DIR:dir, DATABASE_URL:'file:' + join(dir,'qa.db').replaceAll('\\','/'),
-    AUTH_BYPASS:'true', NUXT_AUTH_BYPASS:'true', OWNER_PASSWORD:password, OWNER_SESSION_SECRET:randomBytes(40).toString('hex'),
+    AUTH_BYPASS:'false', NUXT_AUTH_BYPASS:'false', OWNER_PASSWORD:password, OWNER_SESSION_SECRET:randomBytes(40).toString('hex'),
     INKRAIL_DISABLE_BACKGROUND_JOBS:'true', INKRAIL_DOWNLOAD_WORKERS_ONLY:'false', INKRAIL_ENABLE_TRANSLATION:'true',
     HOST:'127.0.0.1', NITRO_HOST:'127.0.0.1', PORT:port, NITRO_PORT:port, SCRAPER_DNS_PORT:await freePort() }
   for (const key of ['REMOTE_BROWSER_CONTROL','NUXT_REMOTE_BROWSER_CONTROL','INKRAIL_CORE_URL','INKRAIL_WORKER_TOKEN']) delete env[key]
@@ -108,23 +108,22 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
   }
   for (let n=0; n<100; n++) {
     if (child.exitCode !== null) assert.fail(logs)
-    try { await api('features'); break }
+    try { await api('features',{status:401}); break }
     catch (e) { if (e.code !== 'ECONNREFUSED' || n===99) throw e }
     await delay(100)
   }
   const post = (path,body,opts) => api(path,{method:'POST', body, ...opts})
   await t.test('only capable sources are listed and only a signed-in owner controls sessions', async () => {
-    const anon = await api('browser/sessions')
-    assert.equal(anon.owner, false)
-    assert.equal(anon.canControl, false)
-    const browse = await api('browse')
-    assert.deepEqual(browse.sources.filter(s => s.configurable).map(s => s.id).sort(), ['alpha','beta'])
-    assert.deepEqual(browse.installed.filter(s => s.configurable).map(s => s.id).sort(), ['alpha','beta','disabled'])
-    assert.deepEqual(anon.sources.map(s => s.id), ['alpha','beta','disabled'])
+    await api('browser/sessions',{status:401})
     await api('sources/alpha/browser',{status:401})
     await post('sources/alpha/browser',{action:'open'},{status:401})
     await post('auth/login',{password})
     const local = await api('browser/sessions')
+    assert.equal(local.owner,true)
+    const browse = await api('browse')
+    assert.deepEqual(browse.sources.filter(s => s.configurable).map(s => s.id).sort(), ['alpha','beta'])
+    assert.deepEqual(browse.installed.filter(s => s.configurable).map(s => s.id).sort(), ['alpha','beta','disabled'])
+    assert.deepEqual(local.sources.map(s => s.id), ['alpha','beta','disabled'])
     assert.equal(local.local,true)
     assert.equal(local.canControl,true)
     assert.equal(local.remoteEnabled,false)
@@ -168,7 +167,7 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
     assert.equal((await api('sources/alpha/browser')).lastReadyAt,null)
     assert.deepEqual(JSON.parse(await readFile(join(dir,'settings','browser-ready','beta.json'),'utf8')), {lastReadyAt:ready.lastReadyAt})
     assert.equal((await api('sources/alpha/browser')).status,'VERIFICATION_REQUIRED')
-    assert.ok((await api('browser/sessions',{auth:false})).sources.every(s=>!s.running))
+    await api('browser/sessions',{auth:false,status:401})
     await api('browser/sessions',{method:'PATCH',body:{remoteEnabled:false}})
     assert.equal((await api('browser/sessions',{remote:true})).canControl,false)
     await post('sources/beta/browser',{action:'open'},{remote:true,status:403})
@@ -238,7 +237,7 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
     assert.equal(row.running,false)
     assert.equal(row.canStart,true)
     assert.ok(!JSON.stringify(snapshot).includes('launch.mjs'))
-    assert.ok(!JSON.stringify(await api('apps?quick=1',{auth:false})).includes('launch.mjs'))
+    await api('apps?quick=1',{auth:false,status:401})
     await assert.rejects(readFile(marker))
     await post(file+'/action',{action:'restart'},{status:409})
     assert.equal((await post(file+'/action',start,{remote:true})).ok,true)
@@ -394,6 +393,42 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
     assert.equal((await api('jobs?category=novel&limit=25')).counts.image,0)
   })
 
+  await t.test('character art history names an unlocked skin and hides revisions after rewind', async () => {
+    const novelId='alpha'
+    const entry=await db.encyclopediaEntry.create({data:{novelId,type:'CHARACTER',originalName:'Ori',
+      translatedName:'Aria',firstPosition:1,firstChapterId:'ch-1'}})
+    const profile=await db.characterVisualProfile.create({data:{novelId,entryId:entry.id,
+      firstPosition:1,lastPosition:3,evidenceThroughPosition:3}})
+    const skin=await db.characterSkin.create({data:{profileId:profile.id,origin:'DETECTED',
+      introducedAtPosition:3,prompt:'Test'}})
+    const progress=await db.readingProgress.create({data:{novelId,chapterId:'ch-3',position:1}})
+    const job={novelId,type:'GENERATE_CHARACTER_IMAGE',status:'COMPLETED'}
+    await db.scrapeJob.createMany({data:[
+      {...job,id:'art-generate',payload:skin.id},
+      {...job,id:'art-revise',payload:JSON.stringify({redesignSkin:skin.id,feedback:'private note'})}
+    ]})
+    const art=async()=>(await api('jobs?category=image')).items.filter(j=>j.id.startsWith('art-'))
+    const visible=await art()
+    assert.equal(visible.length,2)
+    const scoped=await api('jobs?category=image&historyNovel=alpha')
+    assert.ok(scoped.items.some(j=>j.id==='art-revise'))
+    assert.ok(scoped.items.filter(j=>j.status==='COMPLETED').every(j=>j.novelId==='alpha'))
+    assert.deepEqual(visible.map(j=>j.art.action).sort(),['Generate','Revision'])
+    for(const {art} of visible) {
+      assert.equal(art.name,'Aria')
+      assert.equal(art.position,3)
+    }
+    assert.ok(!JSON.stringify(visible).includes('private note'))
+    await db.readingProgress.update({where:{id:progress.id},data:{position:0.5}})
+    const hidden=await art()
+    assert.equal(hidden.length,2)
+    assert.ok(hidden.every(j=>!j.art && !j.payload))
+    assert.ok(!JSON.stringify(hidden).includes(skin.id))
+    await db.scrapeJob.deleteMany({where:{id:{in:['art-generate','art-revise']}}})
+    await db.readingProgress.delete({where:{id:progress.id}})
+    await db.encyclopediaEntry.delete({where:{id:entry.id}})
+  })
+
   await t.test('the host reports a source 429 and the following local cooldown separately', async () => {
     const request = {source:'alpha',method:'chapter',params:{testLimit:true}}
     const first = await post('internal/source',request,{status:429})
@@ -456,7 +491,7 @@ test('Workspace and Settings exercise real HTTP routes with isolated sources and
     assert.deepEqual(await check(),['WAITING_FOR_ACCESS','WAITING_FOR_ACCESS','RUNNING','COMPLETED','FAILED','PENDING'])
     assert.equal((await db.scrapeJob.findUniqueOrThrow({where:{id:'task-0'}})).status,'PENDING')
     assert.equal((await api('browser/sessions')).sources.find(s=>s.id==='beta').waiting,2)
-    assert.equal((await api('browser/sessions',{auth:false})).sources.find(s=>s.id==='beta').waiting,0)
+    await api('browser/sessions',{auth:false,status:401})
     const opened=await post('sources/beta/browser',{action:'open'})
     assert.equal(opened.status,'READY')
     assert.equal(JSON.stringify(opened).includes('/txt/'),false)

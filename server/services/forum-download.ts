@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { open, rename, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import prisma from '../lib/prisma'
 import { type ForumMedia, type ForumPart } from '../../shared/utils/forum'
 import { rasterFormat } from '../../shared/utils/raster-format'
@@ -96,12 +97,19 @@ export async function writeThreadFile(jobId:string,payload:ThreadPayload,path:st
     do {
       signal.throwIfAborted()
       const end=Math.min(offset+chunk-1,(total||max)-1)
-      const result=await invokeSource(item.source,'threads',{action:'media',token,start:offset,end}).catch(()=>undefined)
+      const readRange=()=>invokeSource(item.source,'threads',{action:'media',token,start:offset,end,purpose:'download'}).catch(()=>undefined)
+      let result=await readRange()
+      // Large archives require thousands of ranges. A transient failure can
+      // repeat the same range on the same handle before any bytes are written.
+      for(let retry=0;offset>0 && retry<2 && !result?.imageAccess &&
+        (!result || result.status==='unavailable' || result.status==='busy');retry++) {
+        await delay(750 * 2**retry,undefined,{signal})
+        result=await readRange()
+      }
       const part=result?.status==='ok' && result.media
       if(!part) {
         if(result?.imageAccess)throw new ArchiveIssue('Open the original image in this post and try again.')
-        // Only renew before the first byte. A later retry starts at zero
-        // so chunks from two revisions can never be combined.
+        // Only renew before the first byte so different revisions cannot mix.
         if(offset>0 || refreshed)throw new ArchiveIssue(unavailable)
         await renew()
         continue

@@ -3,12 +3,12 @@ import { createError } from 'h3'
 import { baiduSettings } from './baidu-sync'
 import { baiduSpeedTestFile } from './baidu-cdn'
 import { r2Client, R2Error, type R2Client } from './r2-client'
+import { R2_READ_SAMPLE } from './r2-key'
 import { r2Status } from './r2-state'
 
 // Only a neutral, private fixture can be used for a speed test. Never hand
 // out a signed link to a random library or private archive as sample data.
-const key = 'inkrail/checks/read-16MiB-v1.bin'
-const bytes = 16 * 1024 ** 2
+const { key, bytes } = R2_READ_SAMPLE
 const preparing = new Map<string, Promise<void>>()
 
 async function ensureR2Sample(client: R2Client) {

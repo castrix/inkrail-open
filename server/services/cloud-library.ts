@@ -51,8 +51,8 @@ export async function catalogFromLibrary(provider: CloudProvider, writer: string
     const ref = portableMedia(root, v as string | null)
     return ref && present.has(ref.path) ? ref : null
   }
-  // Embed the small chapter maps and translated title metadata. Streaming
-  // installs need a single request before opening the shelf, even for ZIPs.
+  // Embed chapter maps, title metadata and saved clip details so streaming
+  // installs can open a collection before downloading any media.
   for (const file of files) {
     if (!indexFile(file.path)) continue
     if (file.bytes > 16 * 1024 ** 2) throw new BackupError('invalid')
@@ -115,8 +115,10 @@ function addBooks(db: DatabaseSync, c: BackupCatalog) {
   }
   for (const t of c.titles) title({ ...t, coverPath: media(t.coverPath) })
   for (const l of c.listings) listing({ ...l, libraryId: blank && defaultId === l.libraryId ? blank.id! : l.libraryId })
+  const reelIds = new Set(c.titles.filter(t => t.mediaType === 'REELS').map(t => t.id))
   for (const p of c.pages) page({
-    ...p, imagePath: media(p.imagePath), downloadStatus: p.imagePath ? 'COMPLETED' : 'PENDING',
+    ...p, imagePath: media(p.imagePath),
+    downloadStatus: p.imagePath ? 'COMPLETED' : reelIds.has(p.novelId) ? 'NOT_DOWNLOADED' : 'PENDING',
     createdAt: p.downloadedAt || timestamp, updatedAt: p.downloadedAt || timestamp
   })
   for (const ch of c.chapters) chapter({

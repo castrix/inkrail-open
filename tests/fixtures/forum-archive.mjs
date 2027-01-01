@@ -19,6 +19,9 @@ const pictures=[0,1,2].map(n=>item('image',n+'.png','coast-'+n,'Coast '+(n+1)))
 const audio=item('audio','audio.mp3','audio','Small waves','audio/mpeg')
 const slow=item('audio','audio.mp3','separate-recording','Morning call','audio/mpeg')
 const zip=item('archive','gallery.zip','album','Walks.zip','application/octet-stream')
+const bundle={kind:'share',token:randomUUID(),service:'Filester',href:'https://filester.me/d/weekend123',
+  fileId:createHash('sha256').update('bundle').digest('hex')}
+previews.set(bundle.token,[{...zip,label:'Weekend walks and sounds from the coast (full collection).zip'}])
 const shares=['Filester','Pixeldrain','Gofile','Bunkr'].map((service,i)=>{
   const token=randomUUID()
   const fileId=createHash('sha256').update('album-'+i).digest('hex')
@@ -31,7 +34,11 @@ export default {
   async metadata(){throw Error('Forum only')},
   async browser(){return {status:'CLOSED'}},
   async threads(params){
-    if(params.action==='watched')return {status:'ok',rows:[{...target,unread:false,author:'Nora'}]}
+    if(params.action==='watched' || params.action==='search')return {status:'ok',rows:[{...target,unread:false,author:'Nora'}]}
+    if(params.action==='thread' && params.id==='79')return {status:'ok',thread:{
+      ...target,id:'79',title:'Weekend archives',path:'/threads/files.79/',page:1,pages:1,
+      posts:[{id:'73',number:1,author:'Nora',parts:[bundle,...shares.slice(1),pictures[1],audio]}]
+    }}
     if(params.action==='thread' && params.id==='78')return {status:'ok',thread:{
       ...target,id:'78',title:'Sounds of the morning',path:'/threads/morning.78/',page:1,pages:1,
       posts:[{id:'72',number:1,author:'Nora',parts:[slow]}]

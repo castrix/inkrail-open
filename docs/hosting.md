@@ -2,6 +2,12 @@
 
 Open **More → Settings** on a phone. On desktop, use the sidebar. [Display preferences](library.md#find-a-missing-title) are saved in your browser. Download settings, browser profiles and worker limits live on the host.
 
+## Owner access
+
+Sign-in is required by default. Keep it enabled on shared networks. An explicit `AUTH_BYPASS=true` at runtime grants every reachable client full owner privileges, including extension management, downloads, cloud files and settings. This changes the behavior of older installations that allowed reading without unlocking every tool. Remove the flag or set it to `false` to require sign-in. Restart Inkrail after editing the environment.
+
+The first defined value wins in this order — `NITRO_AUTH_BYPASS`, `NUXT_AUTH_BYPASS`, then `AUTH_BYPASS`. Only the literal value `true` enables passwordless access. Worker authentication, cross-origin checks and the remote browser control setting still apply.
+
 ## HTTPS by IP
 
 Open **More → Settings → HTTPS by IP**. Connect the host PC and the phone to the same Tailscale network. Keep the PC running. The IP address works even without MagicDNS.
@@ -10,6 +16,7 @@ Open **More → Settings → HTTPS by IP**. Connect the host PC and the phone to
 2. On the phone, open the same settings page or scan **Other device**. Tap **Download CA**. Check the certificate name and SHA-256 fingerprint against the host PC before trusting it.
 3. On iPhone, use Safari and follow [Apple’s installation guide](https://support.apple.com/en-us/102400). Then enable [full trust](https://support.apple.com/en-us/102390) for this CA. On Android, install it as a CA certificate in system settings. Some native apps have their own trust store.
 4. Choose **Open HTTPS** and bookmark the numeric HTTPS address. Unlock Inkrail there. A new origin has separate browser storage, including offline books and permissions.
+5. If you use [Cloudflare R2](#cloudflare-r2), add the new HTTPS origin to the bucket’s CORS rule. Keep the HTTP origin as well if you still use it.
 
 The public download is available at `/inkrail-ca.cer` before sign-in. For API clients, download the PEM version on the Computer tab and pass it to your client's CA option. For example, if Inkrail is on port 4010, substitute the host's Tailscale IPv4 in this command.
 
@@ -37,6 +44,8 @@ A source that declares browser support appears here automatically. Its extension
 Only the signed-in owner on localhost can control windows by default. To use a phone, turn on **Remote browser control** on the host, then sign in to that Inkrail server from your phone over a trusted connection. This permission includes viewing and tapping a source’s verification page. Setting `REMOTE_BROWSER_CONTROL` in the private configuration overrides that preference.
 
 The live view pauses when Inkrail goes into the background. It expires after five minutes and ends if the tab leaves the source’s website. Use **Reconnect** to continue on the same site. Browser controls require a running Inkrail host.
+
+TWKAN and WTR-LAB default to Chromium. On Windows x64 you can [build and install the optional WebView2 helper](https://github.com/castrix/inkrail-sources/blob/v1.1.0/src/windows/README.md) and select **Windows WebView2** in the source settings. WTR-LAB then offers account checks, email sign-in and a masked field for a one-time link. Use the host PC or a secure connection. Each engine stores its own profile.
 
 ## Apps
 
@@ -167,7 +176,7 @@ No library files are used. The first run may prepare a private 16 MiB sample on 
 ```json
 [
   {
-    "AllowedOrigins": ["http://localhost:4000"],
+    "AllowedOrigins": ["http://localhost:4000", "https://100.64.0.1:4001"],
     "AllowedMethods": ["GET", "HEAD"],
     "AllowedHeaders": ["Range"],
     "ExposeHeaders": ["Content-Range", "Content-Length", "Accept-Ranges", "ETag"],
@@ -180,6 +189,8 @@ No library files are used. The first run may prepare a private 16 MiB sample on 
 5. On the original PC, select **Cloudflare R2** in **CDN**, then turn on **Read from the cloud**. The server issues [signed links](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) valid for 30 minutes. Anyone with a link can read that object until expiry. Use HTTPS when possible. Files travel directly from private R2 storage to the browser. This does not enable public edge caching. Missing or changed copies and unsupported archive members use the host.
 
 Inkrail copies the `library`, `archives` and completed `torrents` downloads under `inkrail/`. It checks each upload against its checksum and keeps a receipt locally. The worker skips temporary files and archives marked **Offline only**. Review [Cloud Bin](#cloud-bin) before removing downloads. Replacing a file at the same path updates its copy. Keep separate backups of the database and settings for full recovery. Files of 4 GiB or more use [multipart uploads](https://developers.cloudflare.com/r2/objects/upload-objects/) with individually verified 64 MiB parts.
+
+After the first R2 speed test, check an origin with `npm run r2:verify -- --origin https://100.64.0.1:4001`. Replace the example with the exact address shown in your browser, including the scheme and port. The command checks CORS preflight, a one-byte range of the signed test file and access to `Content-Range`. It leaves the bucket and reading settings unchanged. Verify the certificate on the reading device separately.
 
 Run `npm run r2:sync -- --status` to check progress. Use `npm run r2:verify` for a read-only comparison against R2, or `npm run r2:verify -- --full` to hash every local file as well. Extra remote files can be retained copies of removed downloads. Signed access continues during a pause.
 

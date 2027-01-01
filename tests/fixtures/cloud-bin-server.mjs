@@ -79,8 +79,9 @@ export async function binServer(t, build) {
   for (let i = 0; i < 180; i++) {
     assert.equal(server.exitCode, null, errors)
     try {
-      const response = await fetch(origin + base + '/catalog')
-      assert.equal(response.status, 401)
+      const response = await fetch(origin + '/api/auth/me')
+      assert.equal(response.status, 200)
+      assert.deepEqual(await response.json(), { owner: true, authBypass: true })
       break
     } catch (err) { if (i === 179 || err instanceof assert.AssertionError) throw err }
     await delay(100)

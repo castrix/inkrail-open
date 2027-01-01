@@ -40,7 +40,7 @@ const env = {
   DATABASE_URL: 'file:' + join(tmp, 'db.sqlite').replaceAll('\\', '/'),
   HOST: '127.0.0.1', NITRO_HOST: '127.0.0.1', PORT: String(port), NITRO_PORT: String(port),
   OWNER_PASSWORD: randomBytes(16).toString('hex'), OWNER_SESSION_SECRET: randomBytes(32).toString('hex'),
-  INKRAIL_DISABLE_BACKGROUND_JOBS: 'true', REMOTE_BROWSER_CONTROL: 'false', NUXT_AUTH_BYPASS: 'true'
+  INKRAIL_DISABLE_BACKGROUND_JOBS: 'true', REMOTE_BROWSER_CONTROL: 'false', NUXT_AUTH_BYPASS: 'false'
 }
 let child, cookie, ca
 const errors = []
@@ -51,7 +51,7 @@ const start = async () => {
   child.stderr.on('data', line => process.stderr.write(String(line).slice(0, 520)))
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) throw new Error('Host exited')
-    if (await fetch(origin + '/api/auth/me').then(r => r.ok, () => false)) return
+    if (await fetch(origin + '/api/auth/me').then(r => r.status === (env.NUXT_AUTH_BYPASS === 'true' ? 200 : 401), () => false)) return
     await delay(250)
   }
   throw new Error('Host startup timeout')
@@ -96,9 +96,9 @@ async function phone(engine, generate) {
     const button = name => page.getByRole('button', { name, exact: true })
     if (generate) {
       await page.goto(origin + '/https')
-      await page.getByRole('link', { name: /Unlock to generate/ }).waitFor()
+      await page.getByLabel('Owner password').waitFor()
       await page.context().addCookies([{ name: 'inkrail_session', value: cookie.slice(cookie.indexOf('=') + 1), url: origin }])
-      await page.reload()
+      await page.goto(origin + '/https')
       await button('Generate CA').waitFor()
       await shot(page, 'generate')
       await button('Generate CA').tap()
@@ -160,7 +160,9 @@ try {
   assert.doesNotMatch(pem, /PRIVATE/)
   ca = pem // Node TLS expects a PEM trust list, mobile configuration uses DER.
   assert.equal((await (await enable()).json()).ca.fingerprint, root.fingerprint256)
-  assert.equal((await secure('/https')).status, 200)
+  const locked = await secure('/https')
+  assert.equal(locked.status, 302)
+  assert.match(locked.headers.location, /^\/login(?:\?|$)/)
   assert.equal((await secure('/api/extensions')).status, 401)
   assert.equal((await secure('/api/auth/me', { host: 'localhost:' + port })).status, 421)
   await assert.rejects(secure('/', { ip: '100.64.33.9' }), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })
@@ -174,7 +176,12 @@ try {
   console.log('DER and PEM, certificate chain, IP binding, TLS cookies, wrong IP and host checks OK')
   await stop()
   env.REMOTE_BROWSER_CONTROL = 'true'
+  env.NUXT_AUTH_BYPASS = 'true'
   await start()
+  assert.equal((await secure('/api/extensions')).status, 200)
+  assert.equal((await secure('/api/auth/me', {cookie:'inkrail_session=expired'})).status, 200)
+  assert.equal((await fetch(origin + '/api/internal/source')).status, 401)
+  assert.equal((await enable({ origin: 'https://different.invalid' })).status, 403)
   const state = await (await fetch(origin + '/api/settings/https')).json()
   assert.equal(state.ready, true)
   assert.equal(state.ca.fingerprint, root.fingerprint256)

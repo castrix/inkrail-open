@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { browserPermissions } from '../../../services/browser'
 import { extensionManager } from '../../../services/extensions'
-import { requireOwner } from '../../../utils/auth'
+import { ownerSessionBinding, requireOwner } from '../../../utils/auth'
 
 const secret = randomBytes(32)
 const view = z.string().regex(/^[a-f0-9-]{36}\.[\w-]{43}$/)
@@ -38,7 +38,7 @@ export default defineEventHandler(async event => {
   // Bind the short-lived runner lease to this owner session and source.
   // No image, URL, session cookie or page handle goes into server storage.
   const bind = (id: string) => id + '.' + createHmac('sha256', secret)
-    .update(JSON.stringify([source, id, getCookie(event, 'inkrail_session')])).digest('base64url')
+    .update(JSON.stringify([source, id, ownerSessionBinding(event)])).digest('base64url')
   if (params.action !== 'start') {
     const id = params.view.slice(0, 36)
     if (bind(id) !== params.view) throw createError({ statusCode: 410, statusMessage: 'View expired.' })

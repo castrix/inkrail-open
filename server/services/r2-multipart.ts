@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { FileRanges } from './file-ranges'
 
 // Plan parts deterministically so a read-only audit can reproduce R2's ETag.
 // The 64 MiB parts also keep a retry of a large ZIP bounded.
@@ -19,13 +20,17 @@ export async function blobDigest(body: Blob) {
   return hash.digest('hex')
 }
 
-export async function multipartDigests(body: Blob, partBytes = PART_BYTES) {
+export type MultipartSource = Blob | FileRanges
+
+export async function multipartDigests(body: MultipartSource, partBytes = PART_BYTES) {
   if (!body.size || partBytes < 5 * 1024 ** 2 || !Number.isSafeInteger(partBytes) ||
       partBytes > 4 * 1024 ** 3 || Math.ceil(body.size / partBytes) > 10000) throw new RangeError('Invalid part size')
   const parts: string[] = []
   const hash = createHash('md5')
   for (let start = 0; start < body.size; start += partBytes) {
-    const md5 = await blobDigest(body.slice(start, start + partBytes))
+    const md5 = body instanceof Blob
+      ? await blobDigest(body.slice(start, start + partBytes))
+      : createHash('md5').update(await body.read(start, partBytes)).digest('hex')
     parts.push(md5)
     hash.update(Buffer.from(md5, 'hex'))
   }
@@ -35,7 +40,7 @@ export async function multipartDigests(body: Blob, partBytes = PART_BYTES) {
 type Plan = Awaited<ReturnType<typeof multipartDigests>>
 type Request = (url: string, init: RequestInit) => Promise<Response>
 
-export async function sendParts(request: Request, url: string, body: Blob, type: string, plan: Plan) {
+export async function sendParts(request: Request, url: string, body: MultipartSource, type: string, plan: Plan) {
   const init = await request(url + '?uploads=', {
     method: 'POST', headers: { 'Content-Type': type, 'Cache-Control': 'private, max-age=900' }
   })
@@ -46,7 +51,10 @@ export async function sendParts(request: Request, url: string, body: Blob, type:
   try {
     const tags: string[] = []
     for (const [index, md5] of plan.parts.entries()) {
-      const slice = body.slice(index * plan.partBytes, (index + 1) * plan.partBytes)
+      const start = index * plan.partBytes
+      const slice = body instanceof Blob
+        ? body.slice(start, start + plan.partBytes)
+        : new Blob([await body.read(start, plan.partBytes)])
       const number = index + 1
       for (let attempt = 0; ; attempt++) {
         try {

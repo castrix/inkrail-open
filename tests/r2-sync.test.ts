@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createR2Client, R2Error, r2KeyPath } from '../server/services/r2-client'
 import { multipartDigests, sendParts } from '../server/services/r2-multipart'
+import { fileRanges } from '../server/services/file-ranges'
 import { r2Mime, r2ObjectKey, runR2Sync } from '../server/services/r2-sync'
 import { r2Status, setR2Sync } from '../server/services/r2-state'
 import { storedR2Url } from '../server/services/cloud-delivery'
@@ -187,9 +188,9 @@ it('backs up newly finished downloads on the next scheduled scan and leaves old 
   } finally { vi.useRealTimers() }
 })
 
-it('checks every multipart slice, the ordered completion payload and the composite ETag', async () => {
+it.each(['blob', 'file'])('checks each %s part, the ordered completion payload and the composite ETag', async source => {
   const data = Buffer.alloc(5 * 1024 ** 2 + 3, 17)
-  const body = new Blob([data])
+  const body = source === 'blob' ? new Blob([data]) : await fileRanges(await file('archives/book.zip', data), 5 * 1024 ** 2)
   const plan = await multipartDigests(body, 5 * 1024 ** 2)
   expect(plan.parts).toEqual([md5(data.subarray(0, -3)), md5(data.subarray(-3))])
   expect(plan.md5).toBe(md5(Buffer.from(plan.parts.join(''), 'hex')) + '-2')
@@ -212,6 +213,16 @@ it('checks every multipart slice, the ordered completion payload and the composi
   expect(calls).toHaveLength(4)
   expect(calls[1]).toMatch(/partNumber=1$/)
   expect(calls[2]).toMatch(/partNumber=2$/)
+})
+
+it('bounds each file read and refuses to merge revisions across parts', async () => {
+  const path = await file('archives/book.zip', 'abcdef')
+  const body = await fileRanges(path, 4)
+  expect(Buffer.from(await body.read(4, 4)).toString()).toBe('ef')
+  await expect(body.read(-1, 1)).rejects.toThrow(RangeError)
+  await expect(body.read(0, 5)).rejects.toThrow(RangeError)
+  await writeFile(path, 'different')
+  await expect(body.read(0, 4)).rejects.toThrow('File changed')
 })
 
 it('aborts only the pending upload when a part or the completion checksum fails', async () => {

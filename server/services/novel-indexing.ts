@@ -5,6 +5,13 @@ import prisma from '../lib/prisma'
 type Intent = { sync: true, translate: boolean } | { sync: false, retrySingle: boolean }
 const fields = { id:true, sourceChapterId:true, sourceUrl:true, position:true, titleOriginal:true, kind:true, scrapeStatus:true } as const
 
+// SKIPPED belongs to announcements. Only reopen an empty translation after
+// the source positively identifies the downloaded chapter as a story.
+export const skippedStoryTranslation = {
+  status: 'SKIPPED', outputPath: null,
+  chapter: { kind: { in: ['MAIN', 'EXTRA'] }, scrapeStatus: 'COMPLETED', sourcePath: { not: null }, sourceHash: { not: null } }
+}
+
 // Keep the directory changes and the job reservation in the same SQLite transaction.
 // A simultaneous sync and download must not enqueue the same chapter twice.
 export function indexNovelChapters(novelId: string, refs: ChapterReference[], intent: Intent) {
@@ -21,6 +28,7 @@ export function indexNovelChapters(novelId: string, refs: ChapterReference[], in
           row.titleOriginal !== ref.titleOriginal || row.kind !== ref.kind)) {
         const { sourceUrl, position, titleOriginal, kind } = ref
         await tx.chapter.update({ where: { id:row.id }, data: { sourceUrl, position, titleOriginal, kind }, select:{id:true} })
+        Object.assign(row, { sourceUrl, position, titleOriginal, kind })
       }
     }
     if (missing.length) {
@@ -32,6 +40,16 @@ export function indexNovelChapters(novelId: string, refs: ChapterReference[], in
     // SQLite does not guarantee the order of rows returned by a bulk insert.
     const ordered = (items: ChapterReference[]) => items.map(ref => rows.get(ref.sourceChapterId)!)
     const chapters = ordered(refs)
+    // An older source may have treated a vote request in a chapter title as
+    // an announcement. A previous sync may already have corrected the kind
+    // without re-downloading the text, leaving its translation skipped.
+    const downloaded = chapters.filter(row => row.scrapeStatus === 'COMPLETED').map(row => row.id)
+    for (let start = 0; start < downloaded.length; start += 500) {
+      await tx.translation.updateMany({
+        where: { chapterId: { in: downloaded.slice(start, start + 500) }, ...skippedStoryTranslation },
+        data: { status: 'NOT_STARTED', error: null }
+      })
+    }
     const candidates = intent.sync ? ordered(missing) : chapters.filter(row =>
       row.scrapeStatus !== 'COMPLETED' && (row.scrapeStatus !== 'UNAVAILABLE' || intent.retrySingle))
     const active = candidates.length ? await tx.scrapeJob.findMany({

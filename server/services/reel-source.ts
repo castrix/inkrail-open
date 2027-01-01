@@ -97,9 +97,9 @@ export async function reelDetail(source: string, id: string) {
 
 // Share simultaneous range requests only. Hundreds of clips can be browsed in one session.
 const transfers = new Map<string, Promise<any>>()
-export function reelTransfer(source: string, id: string, quality: 'poster' | 'thumbnail' | 'sd' | 'hd', start: number, end: number) {
+export function reelTransfer(source: string, id: string, quality: 'poster' | 'thumbnail' | 'sd' | 'hd', start: number, end: number, download=false) {
   const image = quality === 'poster' || quality === 'thumbnail'
-  const request = image ? { action: 'poster', id, thumbnail: quality === 'thumbnail' } : { action: 'media', id, quality, start, end }
+  const request = image ? { action: 'poster', id, thumbnail: quality === 'thumbnail' } : { action: 'media', id, quality, start, end, ...(download?{purpose:'download'}:{}) }
   const key = JSON.stringify([source, sourceRevision(source), request])
   const pending = transfers.get(key)
   if (pending) return pending

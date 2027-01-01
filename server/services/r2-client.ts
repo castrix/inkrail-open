@@ -1,5 +1,5 @@
 import { AwsClient } from 'aws4fetch'
-import { sendParts, type multipartDigests } from './r2-multipart'
+import { sendParts, type multipartDigests, type MultipartSource } from './r2-multipart'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -125,7 +125,7 @@ export function createR2Client(config: R2Credentials) {
       await response.body?.cancel()
       if (etag !== md5) throw new R2Error('integrity')
     },
-    async putMultipart(name: string, body: Blob, type: string, plan: Awaited<ReturnType<typeof multipartDigests>>) {
+    async putMultipart(name: string, body: MultipartSource, type: string, plan: Awaited<ReturnType<typeof multipartDigests>>) {
       const ok = await sendParts(request, root + '/' + r2KeyPath(name), body, type, plan)
       if (!ok) throw new R2Error('integrity')
     },

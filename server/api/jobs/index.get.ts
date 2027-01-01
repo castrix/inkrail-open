@@ -1,5 +1,6 @@
 import { queueEstimates } from '../../services/job-estimates'
 import { jobMessage } from '../../services/job-log'
+import { characterArtLabels } from '../../services/character-art-jobs'
 import { finishedJobStates } from '../../../shared/utils/job-payload'
 import { z } from 'zod'
 import { activelyWorking as isWorking, cancelKey, cancelGroups } from '~/server/services/job-cancellation'
@@ -18,15 +19,17 @@ const statusPriority = (status: string, updatedAt: Date) => {
 export default defineEventHandler(async (event) => {
   const query = z.object({
     category: jobCategory.default('translation'),
+    historyNovel: z.string().min(1).max(128).optional(),
     historyPage: z.coerce.number().int().min(1).max(1_000_000).default(1),
     limit: z.coerce.number().int().min(20).max(100_000).default(100)
   }).parse(getQuery(event))
   const type = { in: categoryTypes(query.category) }
-  const include = { novel: { select: { titleOriginal: true, slug: true, mediaType: true, sourceSite: true } } } as const
+  const include = { novel: { select: { titleOriginal: true, titleTranslated:true, slug: true, mediaType: true, sourceSite: true } } } as const
   // Count the full queue for badges and Resume all. History has its own
   // window so a busy queue cannot crowd out the last five outcomes.
   const unfinished = { status: { notIn: finishedJobStates } }
-  const past = { type, status: { in: finishedJobStates } }
+  const past = { type, status: { in: finishedJobStates },
+    ...(query.category==='image' && query.historyNovel ? { novelId:query.historyNovel } : {}) }
   const { all, history, groupedCounts, page, pageCount, historyCount } = await prisma.$transaction(async tx => {
     const historyCount = await tx.scrapeJob.count({ where: past })
     const pageCount = Math.max(1, Math.ceil(historyCount / historyPageSize))
@@ -53,6 +56,7 @@ export default defineEventHandler(async (event) => {
   const attention = all.filter(job => resumableStatuses.includes(job.status) ||
     (['RUNNING', 'CANCEL_REQUESTED'].includes(job.status) && !isWorking(job.status, job.updatedAt))).length
   const items = await visibleJobProgress([...all.slice(0, query.limit), ...history])
+  const artLabels = await characterArtLabels(items)
   const translationChapterIds = items.filter(job => ['TRANSLATE_CHAPTER', 'REPAIR_TRANSLATION', 'EXTRACT_ENTITIES'].includes(job.type) && job.payload).map(job => job.payload!)
   const chapterTitles = new Map((await prisma.chapter.findMany({
     where: { id: { in: translationChapterIds } },
@@ -66,7 +70,13 @@ export default defineEventHandler(async (event) => {
   return {
     estimate:plan?.summary, category: query.category, resumable, attention, cancelGroups:cancelGroups(all),
     stopping:all.some(job => job.status === 'CANCEL_REQUESTED' && !cancelKey(job)),
-    items: items.map(job => ({ ...job, estimate:plan?.estimates.get(job.id), error:jobMessage(job.error) || null, cancelKey:cancelKey(job), canResume: canResume(job), isWorking: isWorking(job.status, job.updatedAt), chapter: job.payload ? chapterTitles.get(job.payload) || null : null })),
+    items: items.map(job => {
+      const art = artLabels.get(job.id)
+      return { ...job, art, payload:job.type==='GENERATE_CHARACTER_IMAGE' ? art?.skinId ?? null : job.payload,
+        estimate:plan?.estimates.get(job.id), error:jobMessage(job.error) || null, cancelKey:cancelKey(job),
+        canResume: canResume(job), isWorking: isWorking(job.status, job.updatedAt),
+        chapter: job.payload ? chapterTitles.get(job.payload) || null : null }
+    }),
     total, counts, queueTotal: all.length, hasMore: all.length > query.limit,
     history: { page, pageSize: historyPageSize, pageCount, total: historyCount }
   }

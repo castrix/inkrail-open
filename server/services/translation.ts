@@ -8,6 +8,7 @@ import { chapterDirectory, dataRoot, readUtf8, writeAtomic } from './storage'
 import { routeText, type AgentIdentity } from './ai/router'
 import { agentWaiting, jobFailure } from './job-error'
 import { queueEncyclopediaScans } from './dictionary-queue'
+import { skippedStoryTranslation } from './novel-indexing'
 import { dictionaryMode, saveChapterTitle } from './dictionary/store'
 import { dictionaryView } from './dictionary/identity'
 import { knownProfile, present, protectNames, protectRules } from './dictionary/names'
@@ -391,9 +392,9 @@ export async function queueNovelTranslations(novelId: string, chapterIds?: strin
   }
   const {targetLanguage:bookLanguage}=await prisma.novel.findUniqueOrThrow({ where: { id: novelId }, select: { targetLanguage: true } })
   const targetLanguage=targetFor(bookLanguage)
-  const eligibleStatuses = options.regenerate
-    ? ['NEEDS_REVIEW']
-    : ['NOT_STARTED', 'FAILED', 'SOURCE_CHANGED']
+  const eligible = options.regenerate
+    ? { status: 'NEEDS_REVIEW' }
+    : { OR: [{ status: { in: ['NOT_STARTED', 'FAILED', 'SOURCE_CHANGED'] } }, skippedStoryTranslation] }
   const progress = options.fromReadingProgress
     ? await prisma.readingProgress.findUnique({ where: { novelId }, include: { chapter: { select: { position: true } } } })
     : null
@@ -408,7 +409,7 @@ export async function queueNovelTranslations(novelId: string, chapterIds?: strin
       scrapeStatus: 'COMPLETED',
       kind: { not: 'ANNOUNCEMENT' },
       OR: [
-        { translations: { some: { targetLanguage, status: { in: eligibleStatuses } } } },
+        { translations: { some: { targetLanguage, ...eligible } } },
         ...(!options.regenerate ? [{ translations: { none: { targetLanguage } } }] : [])
       ]
     },
@@ -424,10 +425,13 @@ export async function queueNovelTranslations(novelId: string, chapterIds?: strin
       const task = { novelId, type: 'TRANSLATE_CHAPTER', payload: chapter.id }
       if (await tx.scrapeJob.findFirst({ where: { ...task, status: { in: ['PENDING', 'RUNNING', 'CANCEL_REQUESTED', 'PAUSED'] } }, select: { id: true } })) return false
       const key = { chapterId: chapter.id, targetLanguage }
-      const row = await tx.translation.findUnique({ where: { chapterId_targetLanguage: key }, select: { id: true, status: true } })
+      const row = await tx.translation.findUnique({ where: { chapterId_targetLanguage: key }, select: { id: true } })
       if (row) {
-        if (!eligibleStatuses.includes(row.status)) return false
-        await tx.translation.update({ where: { id: row.id }, data: { status: 'QUEUED', error: null } })
+        const reserved = await tx.translation.updateMany({
+          where: { id: row.id, ...eligible },
+          data: { status: 'QUEUED', error: null }
+        })
+        if (!reserved.count) return false
       } else {
         if (options.regenerate) return false
         await tx.translation.create({ data: { ...key, status: 'QUEUED' } })

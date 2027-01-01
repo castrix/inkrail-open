@@ -25,11 +25,16 @@ const jobTabs = computed(() => [
 ])
 const lastQueue = useState<QueueTab | null>('workspace-queue-tab', () => null)
 const firstQueue = () => defaultTabs.find(tab => working(tab.id))?.id ?? (features.value?.translation ? 'translation' : 'novel')
-const jobCategory = ref<QueueTab>(lastQueue.value ?? firstQueue())
+const requestedQueue = useRoute().query.queue
+const linkedQueue = defaultTabs.find(tab=>tab.id===requestedQueue)?.id
+const jobCategory = ref<QueueTab>(linkedQueue ?? lastQueue.value ?? firstQueue())
+const route = useRoute()
+const historyNovel = computed(()=>jobCategory.value==='image' && typeof route.query.historyNovel==='string'
+  && /^[\w-]{1,128}$/.test(route.query.historyNovel) ? route.query.historyNovel : undefined)
 // On client navigation the initial responses may arrive in either order.
 // Subsequent polling reorders the buttons without switching the open queue.
 watch(() => !!features.value && !!activeJobData.value, (ready: boolean) => {
-  if (ready && !lastQueue.value) jobCategory.value = firstQueue()
+  if (ready && !lastQueue.value && !linkedQueue) jobCategory.value = firstQueue()
 }, { once: true })
 const jobLimit = ref(25)
 const historyPage = ref(1)
@@ -42,7 +47,7 @@ function changeHistoryPage(page: number) {
 }
 const { data: response, error: jobsError, refresh: refreshJobs } = await useLazyFetch<QueueResult>('/api/jobs', {
   key: 'workspace-jobs',
-  query: { category: jobCategory, limit: jobLimit, historyPage }
+  query: { category: jobCategory, limit: jobLimit, historyPage, historyNovel }
 })
 // A history page turn should only replace History, including during a slow
 // request or a failed refresh. Never render another tab's rows here.
@@ -60,7 +65,7 @@ const historyJobs = computed(() => jobs.value.filter((job: QueueJob) => finished
 const history = computed(() => jobData.value?.history)
 const paging = computed(() => !!history.value && historyPage.value !== history.value.page && !jobsError.value)
 const historyRange = computed(() => {
-  if (!history.value) return ''
+  if (!history.value || !history.value.total) return ''
   const { page, pageSize, total } = history.value
   const first = (page - 1) * pageSize + 1
   const last = first + historyJobs.value.length - 1
@@ -102,7 +107,12 @@ function jobPath(novel: NonNullable<QueueJob['novel']>) {
   return novel.mediaType === 'MANGA' ? `/manga/${novel.slug}` : `/novels/${novel.slug}`
 }
 
+function jobTitle(job: QueueJob) {
+  return (job.type==='GENERATE_CHARACTER_IMAGE' && job.novel?.titleTranslated) || job.novel?.titleOriginal
+}
+
 function jobSubtitle(job: QueueJob) {
+  if (job.art) return `${job.art.name} · Ch. ${job.art.position} · ${job.art.action}`
   if (job.chapter) return `${job.type === 'EXTRACT_ENTITIES' ? 'Dictionary · ' : job.type === 'REPAIR_TRANSLATION' ? 'Name repair · ' : ''}Chapter ${job.chapter.position} · ${job.chapter.titleTranslated || job.chapter.titleOriginal}`
   if (job.type === 'TRANSLATE_METADATA') return 'Translating title and details into Indonesian'
   if (job.type === 'RECONCILE_DICTIONARY') return 'Canonicalizing names and translating dictionary descriptions'
@@ -168,7 +178,7 @@ function chooseCancel(selection: QueueJob | string) {
 const targetLabel = computed(() => {
   const target: CancelSelection | undefined = cancelTarget.value
   if (!target) return ''
-  if (target.job) return target.job.novel?.titleOriginal || jobSubtitle(target.job)
+  if (target.job) return jobTitle(target.job) || jobSubtitle(target.job)
   if (!target.group) return ''
   return target.count.toLocaleString('en-US') + ' ' + groupDescriptions[target.group] + (target.count === 1 ? ' job' : ' jobs')
 })
@@ -280,7 +290,7 @@ function badge(status: string) {
           <div v-else class="surface overflow-hidden rounded-2xl">
             <div v-for="job in section.jobs" :key="job.id" class="queue-row grid gap-3 border-b px-4 py-4 last:border-0 sm:px-5 md:grid-cols-[minmax(0,1fr)_auto_190px] md:items-center" :class="section.id === 'working' ? 'border-gold/15 bg-gold/[.055] ring-1 ring-inset ring-gold/20' : 'border-white/10'">
               <div class="min-w-0">
-                <div class="flex items-center gap-2"><span v-if="section.id === 'working'" class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-gold" /><NuxtLink v-if="job.novel?.slug" :to="jobPath(job.novel)" class="truncate font-medium hover:text-gold">{{ job.novel.titleOriginal }}</NuxtLink><span v-else class="truncate font-medium">Pending title</span></div>
+                <div class="flex items-center gap-2"><span v-if="section.id === 'working'" class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-gold" /><NuxtLink v-if="job.novel?.slug" :to="jobPath(job.novel)" class="truncate font-medium hover:text-gold">{{ jobTitle(job) }}</NuxtLink><span v-else class="truncate font-medium">Pending title</span></div>
                 <div class="mt-1 truncate text-xs text-muted">{{ jobSubtitle(job) }}</div>
                 <div class="mt-1 flex items-center gap-2 text-[10px] text-muted"><span>Queued {{ jobDate(job.createdAt) }}</span><span v-if="job.status === 'PENDING' && job.priority" class="rounded-full bg-gold/10 px-1.5 py-0.5 font-semibold text-gold">Priority</span></div>
               </div>
@@ -317,7 +327,11 @@ function badge(status: string) {
         <button class="btn btn-quiet" @click="jobLimit = Math.min(jobLimit + 25, 100000)">Load more · {{ jobLimit }} of {{ jobData.queueTotal }}</button>
         <button v-if="jobData.queueTotal <= 100000" class="btn btn-quiet" @click="jobLimit = jobData.queueTotal">Show all {{ jobData.queueTotal }} unfinished</button>
       </div>
-      <section v-if="history?.total" class="job-history" aria-labelledby="history-heading">
+      <section v-if="history && (history.total || historyNovel)" class="job-history" aria-labelledby="history-heading">
+        <div v-if="historyNovel" class="mb-2 flex items-center justify-between gap-2 text-xs">
+          <span class="truncate text-muted">{{ historyJobs[0] ? jobTitle(historyJobs[0]) : 'No art history for this novel' }}</span>
+          <NuxtLink class="shrink-0 text-gold" to="/admin?queue=image" @click="historyPage = 1">All novels</NuxtLink>
+        </div>
         <div class="history-header">
           <div class="queue-heading">
             <h3 id="history-heading" class="text-muted">History</h3>
@@ -330,10 +344,10 @@ function badge(status: string) {
           <LoadingSkeleton v-if="paging" variant="chapters" :count="Math.min(history.pageSize, history.total - (historyPage - 1) * history.pageSize)" label="Loading history" />
           <ol v-else class="surface overflow-hidden rounded-2xl">
             <li v-for="job in historyJobs" :key="job.id" class="history-row">
-              <NuxtLink v-if="job.novel?.slug" :to="jobPath(job.novel)" :title="job.novel.titleOriginal" class="truncate font-medium hover:text-gold">{{ job.novel.titleOriginal }}</NuxtLink>
-              <span v-else class="truncate font-medium">{{ job.novel?.titleOriginal || jobSubtitle(job) }}</span>
+              <NuxtLink v-if="job.novel?.slug" :to="jobPath(job.novel)" :title="jobTitle(job)" class="truncate font-medium hover:text-gold">{{ jobTitle(job) }}</NuxtLink>
+              <span v-else class="truncate font-medium">{{ jobTitle(job) || jobSubtitle(job) }}</span>
               <span class="badge" :class="badge(job.status)">{{ jobStatus(job) }}</span>
-              <span class="truncate text-xs text-muted" :title="jobSubtitle(job)">{{ job.novel?.titleOriginal ? jobSubtitle(job) : '' }}</span>
+              <span class="truncate text-xs text-muted" :title="jobSubtitle(job)">{{ jobTitle(job) ? jobSubtitle(job) : '' }}</span>
               <time :datetime="job.completedAt || job.updatedAt || job.createdAt">{{ jobDate(job.completedAt || job.updatedAt || job.createdAt) }}</time>
               <div v-if="job.error || job.attempts > 1 || ['UNAVAILABLE','COMPLETED_WITH_SKIPS'].includes(job.status)" class="queue-log">
                 <p v-if="['UNAVAILABLE','COMPLETED_WITH_SKIPS'].includes(job.status)" class="text-xs text-muted">
@@ -348,8 +362,8 @@ function badge(status: string) {
         </div>
       </section>
     </section>
-    <JobLogDialog v-if="logTarget" :key="logTarget.id" :id="logTarget.id" :title="logTarget.novel?.titleOriginal || jobSubtitle(logTarget)"
-      :subtitle="logTarget.novel?.titleOriginal ? jobSubtitle(logTarget) : ''" @close="logTarget = undefined" />
+    <JobLogDialog v-if="logTarget" :key="logTarget.id" :id="logTarget.id" :title="jobTitle(logTarget) || jobSubtitle(logTarget)"
+      :subtitle="jobTitle(logTarget) ? jobSubtitle(logTarget) : ''" @close="logTarget = undefined" />
     <AppDialog v-if="cancelTarget" :title="cancelTarget.count === 1 ? 'Cancel job?' : 'Cancel jobs?'" @close="!pending && (cancelTarget = undefined)">
       <div class="cancel-preview">
         <svg aria-hidden="true" viewBox="0 0 64 60" fill="none" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">

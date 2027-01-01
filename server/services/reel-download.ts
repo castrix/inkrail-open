@@ -56,7 +56,7 @@ export async function processReelDownloadJob(id: string) {
     await mkdir(folder, { recursive: true })
     await prisma.mangaPage.update({ where: { id: page.id }, data: { downloadStatus: 'DOWNLOADING', error: null } })
     await withCancellation(id, async signal => {
-      const parts = reelBytes((start, end) => reelTransfer(page.novel.sourceSite, page.sourcePageId, 'hd', start, end), signal)
+      const parts = reelBytes((start, end) => reelTransfer(page.novel.sourceSite, page.sourcePageId, 'hd', start, end, true), signal)
       await pipeline(parts, createWriteStream(temporary, { flags: 'wx' }), { signal })
     })
     await prisma.$transaction(async tx => {

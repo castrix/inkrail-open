@@ -1,5 +1,6 @@
 import { r2Delivery } from './delivery'
 import { imageObjectUrl } from './image-object'
+import { MAX_ARCHIVE_IMAGE_BYTES } from './reader-media'
 
 type Options = {
   urls: string[]
@@ -73,7 +74,7 @@ export async function baiduImage(src: string, signal: AbortSignal) {
   if (!result.ok) return src
   const data = await result.json()
   const file = zip ? data.member : data.file
-  const limit = 32 * 1024 * 1024
+  const limit = zip ? MAX_ARCHIVE_IMAGE_BYTES : 32 * 1024 * 1024
   if (!file?.urls?.length || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > limit ||
       !/^image\/(jpeg|png|gif|webp|avif)$/i.test(file.contentType)) return src
   const size = zip ? file.compressedSize : file.size

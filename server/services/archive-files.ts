@@ -4,10 +4,9 @@ import { createRequire } from 'node:module'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { imageContentType } from '../utils/image-format'
 import { dataRoot } from './storage'
-import { readerMedia } from '../../shared/utils/reader-media'
+import { MAX_ARCHIVE_IMAGE_BYTES, readerMedia } from '../../shared/utils/reader-media'
 
 const require = createRequire(resolve(process.cwd(), 'package.json'))
-const MAX_IMAGE = 64 * 1024 * 1024
 export const MAX_MEDIA = 5 * 1024 * 1024 * 1024
 export const mediaEntry = (name: string) => Boolean(readerMedia(name)) && !name.replaceAll('\\', '/').split('/').some(part => part === '__MACOSX' || part.startsWith('.'))
 export const imageEntry = (name: string) => /\.(jpe?g|png|webp|avif|gif)$/i.test(name) && !name.replaceAll('\\', '/').split('/').some(part => part === '__MACOSX' || part.startsWith('.'))
@@ -48,7 +47,7 @@ export function parseArchiveListing(listing: string) {
   if (entries.length > 20000) throw new Error('The archive contains too many media files (maximum 20,000)')
   for (const entry of entries) {
     if (entry.encrypted) throw new Error('Password-protected archives are not supported')
-    if (!Number.isFinite(entry.size) || entry.size <= 0 || entry.size > (imageEntry(entry.name) ? MAX_IMAGE : MAX_MEDIA)) throw new Error('An archive media file exceeds the supported size limit')
+    if (!Number.isFinite(entry.size) || entry.size <= 0 || entry.size > (imageEntry(entry.name) ? MAX_ARCHIVE_IMAGE_BYTES : MAX_MEDIA)) throw new Error('An archive media file exceeds the supported size limit')
     if (/[\r\n\0]/.test(entry.name)) throw new Error('Invalid archive image name')
   }
   if (new Set(entries.map(entry => entry.name)).size !== entries.length) throw new Error('Duplicate archive media names')
@@ -78,6 +77,6 @@ export async function readStoredImage(stored: string) {
     return { body: await videoThumbnail(stored), contentType: 'image/jpeg' }
   }
   if (archived && (!imageEntry(value.entry) || /[\r\n\0]/.test(value.entry))) throw new Error('Invalid archive image')
-  const body = archived ? await archiveCommand(['x', '-so', '-spd', '-p', '--', path, value.entry], MAX_IMAGE) : await (await import('node:fs/promises')).readFile(path)
+  const body = archived ? await archiveCommand(['x', '-so', '-spd', '-p', '--', path, value.entry], MAX_ARCHIVE_IMAGE_BYTES) : await (await import('node:fs/promises')).readFile(path)
   return { body, contentType: imageContentType(body, archived ? value.entry : path) }
 }

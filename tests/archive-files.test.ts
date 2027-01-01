@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { archiveCommand, archiveImagePath, listArchiveImages, parseArchiveListing, readStoredImage } from '../server/services/archive-files'
 import { canonicalArchiveUrl, socialArchivePlatform, publicAddress } from '../server/services/archive-download'
 import { dataRoot } from '../server/services/storage'
+import { MAX_ARCHIVE_IMAGE_BYTES } from '../shared/utils/reader-media'
 
 describe('archive input and safety', () => {
   it('normalizes repeated Filester pastes and rejects non-download pages', () => {
@@ -11,6 +12,8 @@ describe('archive input and safety', () => {
     expect(canonicalArchiveUrl('https://example.org/video.mp4')).toBe('https://example.org/video.mp4')
     expect(canonicalArchiveUrl('https://example.org/audio.mp3')).toBe('https://example.org/audio.mp3')
     expect(canonicalArchiveUrl('https://www.filester.gg/d/7DUjE7c/?utm=x')).toBe('https://filester.gg/d/7DUjE7c')
+    expect(canonicalArchiveUrl('https://filester.si/d/album-4_set/?utm=x')).toBe('https://filester.si/d/album-4_set')
+    expect(() => canonicalArchiveUrl('https://filester.me/d/one/other')).toThrow()
     expect(canonicalArchiveUrl('https://www.instagram.com/p/DfUJnWqn15e/?mdxt=tracking#comments')).toBe('https://instagram.com/p/DfUJnWqn15e/')
     expect(canonicalArchiveUrl('https://x.com/example/status/123456789?ref_src=test')).toBe('https://x.com/example/status/123456789')
     expect(socialArchivePlatform(new URL('https://fb.watch/abc123/'))).toBe('facebook')
@@ -23,6 +26,11 @@ describe('archive input and safety', () => {
   it('blocks local and tailnet download addresses', () => {
     for (const address of ['127.0.0.1', '10.0.0.1', '172.31.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.9', '::1', '::ffff:127.0.0.1', 'fc00::1']) expect(publicAddress(address)).toBe(false)
     expect(publicAddress('1.1.1.1')).toBe(true)
+  })
+  it('indexes full-resolution album photos through 96 MiB while keeping a hard per-file bound', () => {
+    const photos = [65, 72, 78, 96].map(mib => 'Path = photo-' + mib + '.png\nSize = ' + mib * 1024 ** 2)
+    expect(parseArchiveListing(photos.join('\n\n'))).toHaveLength(4)
+    expect(() => parseArchiveListing('Path = giant.jpg\nSize = ' + (MAX_ARCHIVE_IMAGE_BYTES + 1))).toThrow(/size/)
   })
   it('rejects encrypted, oversized, empty, and duplicate image archives', () => {
     expect(() => parseArchiveListing('Path = page.png\nSize = 4\nEncrypted = +')).toThrow(/Password/)

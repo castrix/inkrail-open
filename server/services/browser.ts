@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
-import { createError, getCookie, getHeader, type H3Event } from 'h3'
+import { createError, getHeader, type H3Event } from 'h3'
 import { browserTarget } from '../../extensions/runtime.mjs'
-import { forumIssues, imageIssues, sessionStates, type BrowserSession, type SessionSettings, type SessionSource } from '../../shared/utils/browser-sessions'
+import { accountSteps, forumIssues, imageIssues, sessionStates, type BrowserSession, type SessionSettings, type SessionSource } from '../../shared/utils/browser-sessions'
 import { isLoopbackHost } from '../utils/loopback'
-import { isOwner, requireOwner } from '../utils/auth'
+import { isOwner, ownerSessionBinding, requireOwner } from '../utils/auth'
 import { extensionManager, invokeSource } from './extensions'
 import { dataRoot, writeAtomic } from './storage'
 import { verificationTarget, waitingBySource } from './source-access'
@@ -149,7 +149,7 @@ async function state(source: string, status: BrowserSession['status'], canClose 
 
 // Only expose a normalized state. Session URLs, cookies, page titles and
 // underlying automation errors may reveal private information about the user.
-async function request(source: string, action: SessionAction, baseUrl: string, profile: string, mediaToken?: string, viewport?:Viewport, acceptImage=false): Promise<BrowserSession> {
+async function request(source: string, action: SessionAction, baseUrl: string, profile: string, mediaToken?: string, viewport?:Viewport, acceptImage=false, signIn=false): Promise<BrowserSession> {
   if (action === 'close') {
     const current = await request(source,'status',baseUrl,profile)
     if (current.status === 'CLOSED') return current
@@ -157,11 +157,12 @@ async function request(source: string, action: SessionAction, baseUrl: string, p
   }
   try {
     const [id, target] = source.split('~')
-    const hint = !target && action === 'open' ? await verificationTarget(id!,baseUrl) : undefined
-    const result = await invokeSource(id!, 'browser', { action, ...(hint && { verificationUrl:hint }),
+    const hint = !signIn && !target && action === 'open' ? await verificationTarget(id!,baseUrl) : undefined
+    const result = await invokeSource(id!, 'browser', { action, ...(signIn && {signIn:true}), ...(hint && { verificationUrl:hint }),
       ...(target && {target}), ...(mediaToken && {mediaToken}), ...(viewport && {viewport}), ...(acceptImage && {acceptImage}) })
     const status = sessionStates.find(s => s === result?.status) || 'ERROR'
     const safe = await state(profile,status,result?.canClose === true)
+    if (id==='wtr-lab' && !target && safe.canClose && accountSteps.includes(result?.accountStep)) safe.accountStep=result.accountStep
     if (!target && safe.canClose && status !== 'READY' && forumIssues.some(issue => issue === result?.forumIssue)) safe.forumIssue = result.forumIssue
     if (target && status === 'VERIFICATION_REQUIRED' && imageIssues.some(issue => issue === result?.imageIssue)) safe.imageIssue = result.imageIssue
     if (target && status !== 'READY' && result?.imagePaused === true) safe.imagePaused = true
@@ -181,7 +182,7 @@ async function request(source: string, action: SessionAction, baseUrl: string, p
   }
 }
 
-export async function manageSession(event: H3Event, source: string, action:SessionAction, mediaToken?: string, viewport?:Viewport, acceptImage=false, selection?:string): Promise<BrowserSession> {
+export async function manageSession(event: H3Event, source: string, action:SessionAction, mediaToken?: string, viewport?:Viewport, acceptImage=false, selection?:string, signIn=false): Promise<BrowserSession> {
   requireOwner(event)
   const settings = await browserPermissions(event)
   if ((action==='open' || action==='close' || selection) && !settings.canControl) {
@@ -191,10 +192,12 @@ export async function manageSession(event: H3Event, source: string, action:Sessi
   const target = installed.find(item => browserTarget(item.manifest,source) && item.manifest.capabilities.includes('browser'))
   if (!target) throw createError({ statusCode:404, statusMessage:'This source does not manage a browser session.' })
   const media = browserTarget(target.manifest,source)?.media
-  const nativeForum = source === target.manifest.id && target.manifest.verificationView === true &&
-    target.manifest.mediaType === 'FORUM' && target.settings?.browserEngine === 'Windows WebView2'
-  if ((mediaToken || viewport) && (action !== 'open' || target.manifest.mediaType !== 'FORUM' ||
-    (!media && (!nativeForum || mediaToken)))) throw createError({statusCode:400, statusMessage:'Invalid media session.'})
+  const nativeSession = source === target.manifest.id && target.manifest.verificationView === true &&
+    target.settings?.browserEngine === 'Windows WebView2'
+  if ((mediaToken || viewport) && (action !== 'open' || (media && target.manifest.mediaType !== 'FORUM') ||
+    (!media && (!nativeSession || mediaToken)))) throw createError({statusCode:400, statusMessage:'Invalid media session.'})
+  if (signIn && (action!=='open' || source!=='wtr-lab' || !nativeSession || target.manifest.baseUrl!=='https://wtr-lab.com' ||
+      mediaToken || selection || acceptImage)) throw createError({statusCode:400,statusMessage:'Invalid sign-in action.'})
   const nativeGallery=media && (target.settings?.imageBrowser==='Windows WebView2' ||
     target.settings?.imageBrowser==='Use forum browser' && target.settings?.browserEngine==='Windows WebView2')
   if (acceptImage && (action!=='close' || !nativeGallery || target.manifest.mediaType!=='FORUM'))
@@ -202,7 +205,7 @@ export async function manageSession(event: H3Event, source: string, action:Sessi
   if (selection && (!nativeGallery || target.manifest.mediaType!=='FORUM' || !target.manifest.verificationView ||
     (action==='open' && (!mediaToken || !viewport)))) throw createError({statusCode:400,statusMessage:'Invalid selected photo.'})
   const key=source
-  const owner=selection && createHash('sha256').update(JSON.stringify([getCookie(event,'inkrail_session'),key,selection])).digest('hex')
+  const owner=selection && createHash('sha256').update(JSON.stringify([ownerSessionBinding(event),key,selection])).digest('hex')
   if (owner && action!=='open' && selections.get(key)?.owner!==owner)
     throw createError({statusCode:410,statusMessage:'The selected photo has changed.'})
   const profile=profileKey(source,nativeGallery ? 'Windows WebView2' : target.settings?.browserEngine)
@@ -218,10 +221,10 @@ export async function manageSession(event: H3Event, source: string, action:Sessi
       const {imageToken:_,...state}=await known
       return state
     }
-    if (actions.get(key)===action && !mediaToken && !nativeGallery) return known
+    if (actions.get(key)===action && !mediaToken && !nativeGallery && !signIn) return known
     if (actions.get(key)==='status') {
       await known.catch(() => {})
-      return manageSession(event,source,action,mediaToken,viewport,acceptImage,selection)
+      return manageSession(event,source,action,mediaToken,viewport,acceptImage,selection,signIn)
     }
     throw createError({ statusCode:409, statusMessage:'A browser action is already in progress.' })
   }
@@ -231,7 +234,7 @@ export async function manageSession(event: H3Event, source: string, action:Sessi
       const current=await request(source,'status',baseUrl,profile)
       if (current.status!=='CLOSED') throw createError({statusCode:409,statusMessage:'Another photo is open.'})
     }
-    const result=await request(source,action,baseUrl,profile,mediaToken,viewport,acceptImage)
+    const result=await request(source,action,baseUrl,profile,mediaToken,viewport,acceptImage,signIn)
     if (result.status==='CLOSED' || (action==='open' && !owner)) releaseSelection(key)
     else if (owner && result.canClose) keepSelection(key,owner,baseUrl,profile)
     return result
